@@ -1,0 +1,216 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import http from 'node:http'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
+import { fileURLToPath } from 'node:url'
+
+const execFileAsync = promisify(execFile)
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'fdr-plugin-'))
+const configPath = path.join(tmp, 'config.json')
+const stateDir = path.join(tmp, 'state')
+const received = []
+
+const server = http.createServer((req, res) => {
+  let body = ''
+  req.on('data', (chunk) => { body += chunk })
+  req.on('end', () => {
+    received.push({ url: req.url, body: JSON.parse(body || '{}') })
+    res.writeHead(200, { 'content-type': 'application/json' })
+    res.end(JSON.stringify({ code: 0, msg: 'ok' }))
+  })
+})
+await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+const port = server.address().port
+
+const original = JSON.parse(fs.readFileSync(path.join(ROOT, 'config.json'), 'utf8'))
+fs.writeFileSync(configPath, JSON.stringify({ ...original, webhook: `http://127.0.0.1:${port}/hook`, schedule: { enabled: false, mode: 'daily', time: '17:00', deadline: '17:30', askAheadMinutes: 30 } }, null, 2))
+process.env.CC_DR_CONFIG = configPath
+process.env.CC_DR_STATE_DIR = stateDir
+// 本地 mock webhook 不能被环境代理劫持，真实生产不受影响。
+process.env.NODE_USE_ENV_PROXY = '0'
+
+const { apply, atTime, invokeReview, sendDraft } = await import('../index.js')
+
+const routes = new Map()
+const providers = []
+apply({
+  get: () => undefined,
+  inject: (names, callback) => {
+    if (names.includes('skills')) {
+      callback({ skills: { registerProvider: (factory) => providers.push(factory) } })
+      return
+    }
+    callback({
+      connection: { fetch: { register: (spec) => routes.set(spec.path, spec) } },
+      effect: (fn) => fn(),
+    })
+  },
+})
+
+async function call(name, method = 'GET', body) {
+  const route = routes.get(`/api/feishu-daily-report/${name}`)
+  assert.ok(route, `route ${name} should be registered`)
+  const init = { method }
+  if (body) {
+    init.headers = { 'content-type': 'application/json' }
+    init.body = JSON.stringify(body)
+  }
+  return route.fetch(new Request(`http://local/api/feishu-daily-report/${name}`, init))
+}
+
+test('bundled skill is provided by the plugin, not ~/.dsh/skills', async () => {
+  assert.equal(providers.length, 1)
+  const provider = providers[0]()
+  const listed = await provider.list()
+  assert.equal(listed[0].name, 'cc-feishu-daily-report')
+  const skill = await provider.get()
+  assert.match(skill.content, /collect\.mjs/)
+  assert.ok(!skill.content.includes('~/.dsh/skills/cc-feishu-daily-report'), '技能不应引用已删除的独立目录')
+})
+
+test('registers all seven host routes', () => {
+  assert.deepEqual([...routes.keys()].sort(), [
+    '/api/feishu-daily-report/config',
+    '/api/feishu-daily-report/draft',
+    '/api/feishu-daily-report/draft/send',
+    '/api/feishu-daily-report/now',
+    '/api/feishu-daily-report/preview',
+    '/api/feishu-daily-report/state',
+    '/api/feishu-daily-report/test',
+  ])
+})
+
+test('state masks webhook and exposes config', async () => {
+  const res = await call('state')
+  assert.equal(res.status, 200)
+  const data = await res.json()
+  assert.equal(data.webhookSet, true)
+  assert.ok(data.webhookMasked.includes('…') || data.webhookMasked.endsWith('****'), 'webhook 必须掩码')
+  assert.equal(data.repositories.length, 4)
+  assert.equal(data.schedule.enabled, false)
+  assert.equal(data.schedule.deadline, '17:30')
+  assert.equal(data.schedule.askAheadMinutes, 30)
+})
+
+test('config route persists prompt and schedule', async () => {
+  const res = await call('config', 'POST', {
+    prompt: '测试提示词',
+    schedule: { enabled: false, mode: 'once', deadline: '09:05', askAheadMinutes: 45 },
+  })
+  assert.equal(res.status, 200)
+  const saved = JSON.parse(fs.readFileSync(configPath, 'utf8'))
+  assert.equal(saved.prompt, '测试提示词')
+  assert.equal(saved.schedule.mode, 'once')
+  assert.equal(saved.schedule.deadline, '09:05')
+  assert.equal(saved.schedule.askAheadMinutes, 45)
+})
+
+test('preview collects commits without sending', async () => {
+  const res = await call('preview', 'POST', {})
+  assert.equal(res.status, 200)
+  const data = await res.json()
+  assert.equal(data.data.repositories.length, 4)
+  assert.equal(received.length, 0, 'preview must not POST to webhook')
+})
+
+test('test route posts an interactive card to webhook', async () => {
+  const res = await call('test', 'POST', {})
+  assert.equal(res.status, 200)
+  const data = await res.json()
+  assert.equal(data.ok, true)
+  assert.equal(data.result.code, 0)
+  assert.equal(received.length, 1)
+  assert.equal(received[0].body.msg_type, 'interactive')
+  assert.match(received[0].body.card.header.title.content, /连接测试/)
+})
+
+test('draft can be edited from the settings page and sent', async () => {
+  const saved = await call('draft', 'POST', { text: '草稿初版\n' })
+  assert.equal(saved.status, 200)
+  const loaded = await (await call('draft')).json()
+  assert.equal(loaded.text, '草稿初版\n')
+  assert.equal(loaded.ready, true)
+
+  const before = received.length
+  const sent = await call('draft/send', 'POST', { text: '用户改好的日报\n' })
+  assert.equal(sent.status, 200)
+  assert.equal((await sent.json()).result.ok, true)
+  assert.equal(received.length, before + 1)
+  assert.match(received[received.length - 1].body.card.elements[0].text.content, /用户改好的日报/)
+})
+
+async function sendViaCli(date, extra = []) {
+  const draft = path.join(tmp, `draft-${date}.md`)
+  fs.writeFileSync(draft, '测试日报正文\n', 'utf8')
+  const { stdout } = await execFileAsync(process.execPath, [
+    path.join(ROOT, 'scripts/send.mjs'),
+    '--text-file', draft, '--date', date, ...extra,
+  ], { encoding: 'utf8' })
+  return JSON.parse(stdout.trim())
+}
+
+test('review prompt asks the user before sending', async () => {
+  const prompts = []
+  const ctx = {
+    get: () => ({
+      create: async () => ({ sessionId: 'session-test' }),
+      rename: async () => {},
+      prompt: async (spec) => { prompts.push(spec) },
+    }),
+  }
+  const sessionId = await invokeReview(ctx, original, '2026-12-11')
+  assert.equal(sessionId, 'session-test')
+  const text = prompts[0].content[0].text
+  assert.match(text, /ask_user_question/)
+  assert.match(text, /draft-2026-12-11\.md/)
+  assert.match(text, /不要发送/)
+})
+
+test('fallback sends an existing draft and marks the date', async () => {
+  fs.mkdirSync(stateDir, { recursive: true })
+  fs.writeFileSync(path.join(stateDir, 'draft-2026-12-13.md'), '兜底日报正文\n', 'utf8')
+  const result = await sendDraft('2026-12-13')
+  assert.equal(result.ok, true)
+  assert.equal(result.marked, true)
+})
+
+test('deadline rolls to tomorrow once passed', () => {
+  const base = new Date(2026, 11, 11, 17, 0, 0).getTime()
+  assert.equal(atTime('17:30', base), new Date(2026, 11, 11, 17, 30, 0).getTime())
+  const after = new Date(2026, 11, 11, 18, 0, 0).getTime()
+  assert.equal(atTime('17:30', after), new Date(2026, 11, 12, 17, 30, 0).getTime())
+})
+
+test('same date sends once; no-mark never consumes the slot', async () => {
+  const first = await sendViaCli('2026-12-11')
+  assert.equal(first.ok, true)
+  assert.equal(first.marked, true)
+  const second = await sendViaCli('2026-12-11')
+  assert.equal(second.ok, false)
+  assert.equal(second.reason, 'already-sent')
+
+  const testSend = await sendViaCli('2026-12-12', ['--no-mark'])
+  assert.equal(testSend.marked, false)
+  const realSend = await sendViaCli('2026-12-12')
+  assert.equal(realSend.ok, true)
+})
+
+test('missing config is seeded from config.example.json', async () => {
+  fs.unlinkSync(configPath)
+  const res = await call('state')
+  assert.equal(res.status, 200)
+  assert.ok(fs.existsSync(configPath), '首次运行应从示例生成 config.json')
+  const seeded = JSON.parse(fs.readFileSync(configPath, 'utf8'))
+  assert.equal(seeded.webhook, '', '示例配置不能带真实 Webhook')
+})
+
+test.after(() => {
+  server.close()
+  fs.rmSync(tmp, { recursive: true, force: true })
+})

@@ -1,0 +1,34 @@
+{
+  "name": "dsh-feishu-daily-report",
+  "version": "0.1.0",
+  "description": "飞书日报机器人：配置 Webhook、提示词与 Git 仓库，定时或立即调用 cc-feishu-daily-report 技能生成并发送日报。",
+  "license": "MIT",
+  "meta": {
+    "title": "飞书日报机器人",
+    "description": "填一次 Webhook 和提示词，勾选仓库、选好时间，到点自动收集提交、组织日报并发到飞书。"
+  },
+  "icon": "icon.svg",
+  "type": "module",
+  "main": "index.js",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true
+    }
+  },
+  "keywords": ["deepseek-harness", "dsh-plugin", "feishu", "webhook", "daily-report", "skill"],
+  "engines": { "node": ">=22" }
+}
