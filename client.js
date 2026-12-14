@@ -97,11 +97,11 @@
         nextRunAt: null, deadlineAt: null, draftReady: false, sentDate: null,
       });
       var data = state[0], setData = state[1];
-      var busy = useState(''); var setBusy = busy[0];
-      var status = useState(''); var setStatus = status[0];
-      var preview = useState(''); var setPreview = preview[0];
-      var newRepo = useState(''); var setNewRepo = newRepo[0];
-      var draft = useState(''); var draftText = draft[0], setDraftText = draft[1];
+      var busyState = useState(''); var busy = busyState[0], setBusy = busyState[1];
+      var statusState = useState(''); var status = statusState[0], setStatus = statusState[1];
+      var previewState = useState(''); var preview = previewState[0], setPreview = previewState[1];
+      var newRepoState = useState(''); var newRepo = newRepoState[0], setNewRepo = newRepoState[1];
+      var draftState = useState(''); var draftText = draftState[0], setDraftText = draftState[1];
 
       useEffect(function () {
         api('/state').then(function (d) {
@@ -117,7 +117,9 @@
         }).catch(function (e) { setStatus('读取草稿失败：' + e.message); });
       }
 
-      function patch(next) { setData(Object.assign({}, data, next)); }
+      function patch(next) {
+        setData(function (prev) { return Object.assign({}, prev, next); });
+      }
 
       async function run(key, fn, okText) {
         setBusy(key); setStatus('');

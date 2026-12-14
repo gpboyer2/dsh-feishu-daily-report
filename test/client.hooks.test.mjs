@@ -1,0 +1,229 @@
+// 回归测试：设置页按钮必须真的能触发状态变化。
+// 背景：曾把 useState 的 setter 取成 state 值本身（var setBusy = busy[0]），
+// 于是每个按钮的 onClick 在 setBusy(...) 处抛 TypeError，页面静默无反馈。
+import test from 'node:test'
+import assert from 'node:assert/strict'
+
+let loaderModule = null
+globalThis.window = {
+  __ModuleLoader__: { load: (module) => { loaderModule = module } },
+}
+globalThis.document = {
+  createElement: () => ({ setAttribute() {}, parentNode: null }),
+  head: { appendChild() {} },
+}
+
+await import('../client.js')
+
+const internals = globalThis.__FEISHU_DAILY_REPORT_INTERNALS__
+assert.ok(internals && typeof internals.createComponents === 'function')
+
+// —— 极简 React 运行时：只实现本插件用到的 useState / useEffect / createElement ——
+function createMiniReact() {
+  const hooks = []
+  let cursor = 0
+  let dirty = false
+  const pendingEffects = []
+
+  const React = {
+    createElement(type, props, ...children) {
+      return { type, props: props || {}, children: children.flat(Infinity) }
+    },
+    useState(initial) {
+      const index = cursor++
+      if (!(index in hooks)) hooks[index] = initial
+      const set = (value) => {
+        const next = typeof value === 'function' ? value(hooks[index]) : value
+        if (!Object.is(next, hooks[index])) {
+          hooks[index] = next
+          dirty = true
+        }
+      }
+      return [hooks[index], set]
+    },
+    useEffect(fn) {
+      const index = cursor++
+      if (!(index in hooks)) {
+        hooks[index] = true
+        pendingEffects.push(fn)
+      }
+    },
+  }
+
+  function render(Component) {
+    cursor = 0
+    dirty = false
+    const tree = Component()
+    const effects = pendingEffects.splice(0)
+    for (const effect of effects) effect()
+    return tree
+  }
+
+  return { React, render, isDirty: () => dirty }
+}
+
+function textOf(node) {
+  if (node === null || node === undefined || node === false) return ''
+  if (typeof node === 'string' || typeof node === 'number') return String(node)
+  return (node.children || []).map(textOf).join('')
+}
+
+function walk(node, visit) {
+  if (!node || typeof node !== 'object') return
+  visit(node)
+  for (const child of node.children || []) walk(child, visit)
+}
+
+function find(tree, predicate) {
+  let found = null
+  walk(tree, (node) => { if (!found && predicate(node)) found = node })
+  return found
+}
+
+function buttonByText(tree, label) {
+  return find(tree, (node) => node.type === 'button' && textOf(node).trim() === label)
+}
+
+const STATE = {
+  webhook: '',
+  webhookSet: true,
+  webhookMasked: 'https://open.feishu.cn/open-apis/bot/v2/hook/masked',
+  prompt: '按项目分组写日报',
+  repositories: ['/Users/peng/Desktop/Project/software-factory'],
+  authors: ['qingguipeng'],
+  schedule: { enabled: false, mode: 'daily', deadline: '17:30', askAheadMinutes: 30 },
+  nextRunAt: null,
+  deadlineAt: null,
+  draftReady: false,
+  sentDate: null,
+}
+
+const calls = []
+
+function jsonResponse(data, status = 200) {
+  return {
+    ok: status < 400,
+    status,
+    text: async () => JSON.stringify(data),
+  }
+}
+
+globalThis.fetch = async (url, init) => {
+  const path = String(url).replace('/api/feishu-daily-report', '')
+  calls.push({ path, method: (init && init.method) || 'GET', body: init && init.body })
+  if (path === '/state') return jsonResponse(STATE)
+  if (path === '/config') return jsonResponse({ ok: true, webhookMasked: 'masked-after-save', nextRunAt: null })
+  if (path === '/test') return jsonResponse({ ok: true })
+  if (path === '/preview') return jsonResponse({ data: { repositories: [{ name: 'software-factory', commits: [1, 2] }] } })
+  if (path === '/now') return jsonResponse({ ok: true })
+  if (path === '/draft') return jsonResponse({ ready: false, text: '' })
+  return jsonResponse({ error: 'not found' }, 404)
+}
+
+async function settle(render, Component, rounds = 12) {
+  let tree = null
+  for (let i = 0; i < rounds; i += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    tree = render(Component)
+  }
+  return tree
+}
+
+test('点击「保存配置」有状态反馈，且真的发出 POST /config', async () => {
+  calls.length = 0
+  const mini = createMiniReact()
+  const { Page } = internals.createComponents(mini.React)
+  const renderPage = () => mini.render(Page)
+
+  let tree = await settle(renderPage, Page)
+  assert.match(textOf(tree), /Webhook 已配置/)
+
+  const save = buttonByText(tree, '保存配置')
+  assert.ok(save, '应渲染出「保存配置」按钮')
+  assert.doesNotThrow(() => save.props.onClick(), 'onClick 不应抛 TypeError')
+
+  tree = await settle(renderPage, Page)
+  assert.match(textOf(tree), /配置已保存/, '点击后应出现成功反馈')
+  assert.ok(calls.some((c) => c.path === '/config' && c.method === 'POST'), '应发出 POST /config')
+})
+
+test('点击「测试 Webhook」有状态反馈', async () => {
+  calls.length = 0
+  const mini = createMiniReact()
+  const { Page } = internals.createComponents(mini.React)
+  const renderPage = () => mini.render(Page)
+
+  let tree = await settle(renderPage, Page)
+  const button = buttonByText(tree, '测试 Webhook')
+  assert.ok(button)
+  assert.doesNotThrow(() => button.props.onClick())
+
+  tree = await settle(renderPage, Page)
+  assert.match(textOf(tree), /测试消息已发出/)
+  assert.ok(calls.some((c) => c.path === '/test' && c.method === 'POST'))
+})
+
+test('点击「预览提交」把仓库提交数显示出来', async () => {
+  const mini = createMiniReact()
+  const { Page } = internals.createComponents(mini.React)
+  const renderPage = () => mini.render(Page)
+
+  let tree = await settle(renderPage, Page)
+  const button = buttonByText(tree, '预览提交')
+  assert.ok(button)
+  assert.doesNotThrow(() => button.props.onClick())
+
+  tree = await settle(renderPage, Page)
+  assert.match(textOf(tree), /software-factory：2 条/)
+})
+
+test('定时开关可切换 aria-checked', async () => {
+  const mini = createMiniReact()
+  const { Page } = internals.createComponents(mini.React)
+  const renderPage = () => mini.render(Page)
+
+  let tree = await settle(renderPage, Page)
+  const toggle = find(tree, (node) => node.type === 'button' && node.props && node.props.role === 'switch')
+  assert.ok(toggle, '应渲染出定时开关')
+  assert.equal(toggle.props['aria-checked'], 'false')
+  assert.doesNotThrow(() => toggle.props.onClick())
+
+  tree = await settle(renderPage, Page)
+  const after = find(tree, (node) => node.type === 'button' && node.props && node.props.role === 'switch')
+  assert.equal(after.props['aria-checked'], 'true', '开关点击后应变绿（aria-checked=true）')
+})
+
+test('输入仓库路径并点「添加」后出现新 chip，输入框清空', async () => {
+  const mini = createMiniReact()
+  const { Page } = internals.createComponents(mini.React)
+  const renderPage = () => mini.render(Page)
+
+  let tree = await settle(renderPage, Page)
+  const input = find(tree, (node) => node.type === 'input' && node.props && node.props.placeholder === '追加其它本地仓库绝对路径')
+  assert.ok(input, '应有追加仓库输入框')
+  assert.doesNotThrow(() => input.props.onChange({ target: { value: '/Users/peng/Desktop/Project/other-repo' } }))
+
+  tree = await settle(renderPage, Page)
+  const add = buttonByText(tree, '添加')
+  assert.ok(add)
+  assert.doesNotThrow(() => add.props.onClick())
+
+  tree = await settle(renderPage, Page)
+  assert.match(textOf(tree), /other-repo/, '新仓库应出现在 chip 列表')
+  const inputAfter = find(tree, (node) => node.type === 'input' && node.props && node.props.placeholder === '追加其它本地仓库绝对路径')
+  assert.equal(inputAfter.props.value, '', '添加后输入框应清空')
+})
+
+test('点击「立即生成并发送」有状态反馈', async () => {
+  const mini = createMiniReact()
+  const { Page } = internals.createComponents(mini.React)
+  const renderPage = () => mini.render(Page)
+
+  let tree = await settle(renderPage, Page)
+  const button = buttonByText(tree, '立即生成并发送')
+  assert.ok(button)
+  assert.doesNotThrow(() => button.props.onClick())
+
+  tree = await settle(renderPage, Page)
+  assert.match(textOf(tree), /已在后台新会话中生成并发送/)
+})
