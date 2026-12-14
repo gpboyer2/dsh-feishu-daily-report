@@ -7,7 +7,7 @@ import { readHostConfig } from './config.js'
 import { draftPath, draftReady } from './draft.js'
 import { HOME, CONFIG_PATH, COLLECT, SEND } from './paths.js'
 
-function newSession(ctx, title, promptText) {
+export function newSession(ctx, title, promptText) {
   const controller = ctx.get('sessionController')
   if (controller === undefined || typeof controller.create !== 'function') {
     throw new Error('sessionController 服务不可用，无法触发技能')

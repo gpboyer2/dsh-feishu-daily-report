@@ -8,40 +8,16 @@
  * 幂等：同一天默认只发一次；--force 强制发；--no-mark 发送但不占用当天名额（测试用）。
  */
 import fs from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
+import { arg, emit, readStdin } from '../utils/cli.js'
+import { dateInTimezone } from '../utils/time.js'
+import { sleep } from '../utils/async.js'
+import { readConfig } from '../src/config.js'
+import { readState, markSent } from '../src/state.js'
+import { PLUGIN_STATE_DIR as STATE_DIR } from '../src/paths.js'
+import { postReportCard } from '../src/feishu.js'
 
-const HERE = path.dirname(new URL(import.meta.url).pathname)
-const CONFIG_PATH = process.env.CC_DR_CONFIG || path.resolve(HERE, '../config.json')
-const STATE_DIR = process.env.CC_DR_STATE_DIR || path.join(os.homedir(), '.dsh/dsh-feishu-daily-report')
-const STATE_PATH = path.join(STATE_DIR, 'state.json')
-
-function readState() {
-  try { return JSON.parse(fs.readFileSync(STATE_PATH, 'utf8')) } catch { return {} }
-}
-
-function markSent(date) {
-  fs.mkdirSync(STATE_DIR, { recursive: true, mode: 0o700 })
-  const state = { ...readState(), sentDate: date, sentAt: Date.now() }
-  fs.writeFileSync(STATE_PATH, JSON.stringify(state, null, 2) + '\n', 'utf8')
-}
-
-function emit(body) {
-  process.stdout.write(JSON.stringify(body, null, 2) + '\n')
-}
-
-function arg(name, fallback) {
-  const i = process.argv.indexOf(`--${name}`)
-  return i >= 0 && process.argv[i + 1] ? process.argv[i + 1] : fallback
-}
-
-async function readStdin() {
-  const chunks = []
-  for await (const chunk of process.stdin) chunks.push(chunk)
-  return Buffer.concat(chunks).toString('utf8')
-}
-
-const config = JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf8'))
+const config = readConfig()
 const webhook = arg('webhook', config.webhook)
 if (!webhook) throw new Error('缺少飞书 Webhook：请在 config.json 填写或用 --webhook 传入')
 
@@ -55,7 +31,7 @@ if (textFile) {
 text = text.trim()
 if (!text) throw new Error('日报内容为空，拒绝发送')
 
-const date = arg('date', new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Shanghai' }))
+const date = arg('date', dateInTimezone())
 const title = arg('title', `📮 今日工作日报 · ${date}`)
 const force = process.argv.includes('--force')
 const noMark = process.argv.includes('--no-mark')
@@ -75,7 +51,7 @@ try {
 } catch {
   // 锁已存在：等对方最多 10 秒；期间若已标记发送，就按已发处理。
   for (let i = 0; i < 20; i += 1) {
-    await new Promise((resolve) => setTimeout(resolve, 500))
+    await sleep(500)
     if (readState().sentDate === date) {
       emit({ ok: false, reason: 'already-sent', date })
       process.exit(0)
@@ -95,34 +71,9 @@ try {
 }
 
 try {
-  const card = {
-    config: { wide_screen_mode: true },
-    header: {
-      title: { tag: 'plain_text', content: title },
-      template: 'blue',
-    },
-    elements: [
-      { tag: 'div', text: { tag: 'lark_md', content: text } },
-      { tag: 'hr' },
-      { tag: 'note', elements: [{ tag: 'plain_text', content: '由 DSH 日报插件发送' }] },
-    ],
-  }
-
-  const response = await fetch(webhook, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json; charset=utf-8' },
-    body: JSON.stringify({ msg_type: 'interactive', card }),
-    signal: AbortSignal.timeout(10000),
-  })
-  const bodyText = await response.text().catch(() => '')
-  let payload = {}
-  try { payload = bodyText ? JSON.parse(bodyText) : {} } catch { payload = { raw: bodyText.slice(0, 200) } }
-  const code = payload.code ?? payload.StatusCode ?? payload.status ?? 0
-  if (!response.ok || Number(code) !== 0) {
-    throw new Error(`飞书 Webhook 返回失败：HTTP ${response.status}，code=${code}，msg=${payload.msg || payload.StatusMessage || payload.raw || ''}`)
-  }
+  const receipt = await postReportCard(webhook, title, text)
   if (!noMark) markSent(date)
-  emit({ ok: true, httpStatus: response.status, code: Number(code), chars: text.length, date, marked: !noMark })
+  emit({ ok: true, ...receipt, chars: text.length, date, marked: !noMark })
 } finally {
   try { if (lockFd !== null) fs.closeSync(lockFd) } catch { /* ignore */ }
   try { fs.unlinkSync(lockPath) } catch { /* ignore */ }

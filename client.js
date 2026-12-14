@@ -28,6 +28,7 @@
     '.fdr-input,.fdr-textarea{width:100%;box-sizing:border-box;border:1px solid var(--dsw-alias-border-l1);border-radius:8px;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);font-size:12.5px;padding:7px 10px;outline:none;font-family:inherit;}',
     '.fdr-input{height:32px;}',
     '.fdr-textarea{min-height:64px;resize:vertical;line-height:1.55;}',
+    '.fdr-prompt{resize:none;overflow:hidden;}',
     '.fdr-input:focus,.fdr-textarea:focus{border-color:var(--dsw-alias-brand-primary,#2f7cf6);}',
     '.fdr-sep{height:1px;background:var(--dsw-alias-border-l1);}',
     '.fdr-repos{display:flex;flex-wrap:wrap;gap:6px;}',
@@ -83,6 +84,7 @@
     var h = React.createElement;
     var useState = React.useState;
     var useEffect = React.useEffect;
+    var useRef = React.useRef;
 
     function Field(props) {
       return h('div', null,
@@ -103,6 +105,7 @@
       var previewState = useState(''); var preview = previewState[0], setPreview = previewState[1];
       var newRepoState = useState(''); var newRepo = newRepoState[0], setNewRepo = newRepoState[1];
       var draftState = useState(''); var draftText = draftState[0], setDraftText = draftState[1];
+      var promptRef = useRef ? useRef(null) : { current: null };
 
       useEffect(function () {
         api('/state').then(function (d) {
@@ -110,6 +113,14 @@
           if (d.draftReady) return api('/draft').then(function (r) { setDraftText(r.text || ''); });
         }).catch(function (e) { setStatus('读取配置失败：' + e.message); });
       }, []);
+
+      // 提示词框不滚动：内容有多少就撑多高，读配置和每次输入都重新量一次。
+      useEffect(function () {
+        var el = promptRef.current;
+        if (!el) return;
+        el.style.height = 'auto';
+        el.style.height = el.scrollHeight + 'px';
+      }, [data.prompt]);
 
       function reloadDraft() {
         api('/draft').then(function (r) {
@@ -188,7 +199,8 @@
           ),
           h(Field, { label: '日报提示词', hint: '决定日报怎么写' },
             h('textarea', {
-              className: 'fdr-textarea', placeholder: '例如：按项目分组，4 段以内，写清做了什么、解决了什么问题、带来什么价值',
+              className: 'fdr-textarea fdr-prompt', ref: promptRef,
+              placeholder: '例如：按项目分组，4 段以内，写清做了什么、解决了什么问题、带来什么价值',
               value: data.prompt, onChange: function (e) { patch({ prompt: e.target.value }); },
             })
           ),

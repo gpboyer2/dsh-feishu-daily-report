@@ -5,11 +5,13 @@ import { readState, writeState } from './state.js'
 import { today, readDraft, writeDraft, draftReady } from './draft.js'
 import { invokeDirect, sendDraft, sendTestCard, previewCollect } from './report.js'
 import { PLUGIN_DIR } from './paths.js'
+import { invokePreview, waitForPreview } from './preview.js'
 import { log } from './log.js'
 
 const API = '/api/feishu-daily-report'
 
 export function createRoutes(ctx, scheduleAll) {
+  let previewRunning = false
   return [
     {
       path: `${API}/state`, methods: ['GET'],
@@ -50,7 +52,20 @@ export function createRoutes(ctx, scheduleAll) {
     },
     {
       path: `${API}/preview`, methods: ['POST'],
-      handler: async () => json({ ok: true, data: await previewCollect() }),
+      handler: async () => {
+        if (previewRunning) throw new Error('上一份预览还在生成，请稍候')
+        previewRunning = true
+        try {
+          const config = readConfig()
+          const date = today(config)
+          const stats = await previewCollect()
+          await invokePreview(ctx, config, date)
+          const text = await waitForPreview(date)
+          return json({ ok: true, date, text, repositories: stats.repositories || [] })
+        } finally {
+          previewRunning = false
+        }
+      },
     },
     {
       path: `${API}/draft`, methods: ['GET', 'POST'],

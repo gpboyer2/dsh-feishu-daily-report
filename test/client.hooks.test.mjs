@@ -27,7 +27,14 @@ function createMiniReact() {
 
   const React = {
     createElement(type, props, ...children) {
-      return { type, props: props || {}, children: children.flat(Infinity) }
+      const node = { type, props: props || {}, children: children.flat(Infinity) }
+      // 模拟 React 的 ref：把节点挂到 ref.current，方便断言自动高度逻辑
+      if (props && props.ref && typeof props.ref === 'object') props.ref.current = node
+      if (type === 'textarea') {
+        node.style = {}
+        node.scrollHeight = 120
+      }
+      return node
     },
     useState(initial) {
       const index = cursor++
@@ -41,12 +48,23 @@ function createMiniReact() {
       }
       return [hooks[index], set]
     },
-    useEffect(fn) {
+    useEffect(fn, deps) {
       const index = cursor++
-      if (!(index in hooks)) {
-        hooks[index] = true
+      const prev = hooks[index]
+      const changed = !prev
+        || !deps
+        || !prev.deps
+        || deps.length !== prev.deps.length
+        || deps.some((value, i) => value !== prev.deps[i])
+      if (changed) {
+        hooks[index] = { deps: deps || [] }
         pendingEffects.push(fn)
       }
+    },
+    useRef(initial) {
+      const index = cursor++
+      if (!(index in hooks)) hooks[index] = { current: initial }
+      return hooks[index]
     },
   }
 
@@ -176,6 +194,15 @@ test('点击「预览提交」显示日报正文与仓库提交数', async () =>
   tree = await settle(renderPage, Page)
   assert.match(textOf(tree), /今天补齐了预览接口/, '预览区应显示日报正文')
   assert.match(textOf(tree), /software-factory：2 条/)
+})
+
+test('日报提示词框自动撑高，不出现滚动条', () => {
+  const mini = createMiniReact()
+  const { Page } = internals.createComponents(mini.React)
+  const tree = mini.render(Page)
+  const ta = find(tree, (node) => node.type === 'textarea' && String(node.props.className).includes('fdr-prompt'))
+  assert.ok(ta, '提示词框应带 fdr-prompt 类')
+  assert.equal(ta.style.height, '120px', '高度应等于内容高度，不出现滚动条')
 })
 
 test('定时开关可切换 aria-checked', async () => {

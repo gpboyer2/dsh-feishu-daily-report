@@ -18,6 +18,7 @@
     "./package.json": "./package.json"
   },
   "scripts": {
+    "build": "esbuild src/client/index.js --bundle --format=iife --platform=browser --target=es2020 --charset=utf8 --outfile=client.js",
     "test": "node --test test/*.test.mjs"
   },
   "dsh": {
