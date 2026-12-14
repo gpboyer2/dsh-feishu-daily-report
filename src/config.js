@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { readJson, writeJson, readTextIfExists, writeText } from '../utils/file.js'
-import { withFileLock, writeJsonLocked } from '../utils/lock.js'
+import { withFileLock, writeJsonLocked, LockLostError } from '../utils/lock.js'
 import { isJsonObject } from '../utils/json.js'
 import { mergeUnique } from '../utils/array.js'
 import { pickOwn } from '../utils/object.js'
@@ -128,12 +128,16 @@ export function applyConfig(body) {
       guard()
       writeJson(CONFIG_PATH, next)
     } catch (error) {
-      // 配置没写进去，提示词也要退回原样：原本不存在的文件退回「不存在」，不留空文件。
+      // 配置没写进去时回滚提示词；锁已易主则不回滚，guard 失败时只抛原错误。
       if (promptWrite) {
         try {
+          guard()
           if (existed) writeText(promptWrite.file, previous)
           else fs.unlinkSync(promptWrite.file)
-        } catch { /* 回滚失败只能如实报错 */ }
+        } catch (rollbackError) {
+          if (rollbackError instanceof LockLostError) throw error
+          /* 真正的回滚 IO 失败只能如实报错 */
+        }
       }
       throw error
     }

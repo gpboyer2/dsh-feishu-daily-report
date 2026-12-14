@@ -152,14 +152,19 @@ function takeOver(lockPath, record, staleMs) {
   }) === true
 }
 
-/** 放锁：只删自己令牌的那把，别人的锁不动。 */
+/**
+ * 放锁：与接管共用同一把 breaker 串行，读令牌到删除之间不会被换锁，只删自己令牌的那把。
+ * 拿不到 breaker（此刻有人正在接管）就不动锁——锁已归或被归新持有者，本持有者无权删。
+ */
 function release(lockPath, token) {
-  const lock = readLock(lockPath)
-  if (!lock || lock.owner?.token !== token) return false
-  try {
-    if (fs.statSync(lockPath).ino === lock.ino) fs.unlinkSync(lockPath)
-    return true
-  } catch { return false }
+  return withBreaker(lockPath, () => {
+    const lock = readLock(lockPath)
+    if (!lock || lock.owner?.token !== token) return false
+    try {
+      if (fs.statSync(lockPath).ino === lock.ino) fs.unlinkSync(lockPath)
+      return true
+    } catch { return false }
+  }) === true
 }
 
 /** 提交前守卫：锁已易主就抛错，被接管的旧持有者写不进任何东西。 */
@@ -170,14 +175,18 @@ function makeGuard(lockPath, token) {
   }
 }
 
-/** 续租：只给仍是自己的锁刷新保鲜时间，锁已易主就什么都不做。 */
+/**
+ * 续租：同样进 breaker 串行，刷新保鲜时间到删除/换锁之间不会被接管插队，只续自己令牌的那把。
+ */
 function renewLease(lockPath, token) {
-  try {
-    const lock = readLock(lockPath)
-    if (!lock || lock.owner?.token !== token) return
-    const now = new Date()
-    if (fs.statSync(lockPath).ino === lock.ino) fs.utimesSync(lockPath, now, now)
-  } catch { /* 锁已不在，等 release 收尾 */ }
+  withBreaker(lockPath, () => {
+    try {
+      const lock = readLock(lockPath)
+      if (!lock || lock.owner?.token !== token) return
+      const now = new Date()
+      if (fs.statSync(lockPath).ino === lock.ino) fs.utimesSync(lockPath, now, now)
+    } catch { /* 锁已不在或已被接管，等 release 收尾 */ }
+  })
 }
 
 function prepare(lockPath) {

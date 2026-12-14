@@ -49,9 +49,12 @@ export function rel(abs, base = REPO_ROOT) {
   return path.relative(base, abs).split(path.sep).join('/') || '.';
 }
 
-/** 读文件，不存在返回空串：调用方按「没有这份文件」处理，不各自写 existsSync + readFileSync */
-export function readIfExists(file) {
-  return fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
+/** 读文件，不存在返回空串：直接读并按 ENOENT 兜底，不在「存在」与「读」之间留竞态窗口 */
+export function readIfExists(p) {
+  try { return fs.readFileSync(p, 'utf8'); } catch (error) {
+    if (error?.code === 'ENOENT') return '';
+    throw error;
+  }
 }
 
 /** 读 JSON：文件不存在返回 fallback；格式损坏直接点名报错，不静默当成空配置。 */

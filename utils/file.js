@@ -67,7 +67,10 @@ export function writeJson(file, value, options) {
 }
 
 export function readTextIfExists(file) {
-  return fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : ''
+  try { return fs.readFileSync(file, 'utf8') } catch (error) {
+    if (error.code === 'ENOENT') return ''
+    throw error
+  }
 }
 
 export function writeText(file, text, options) {
