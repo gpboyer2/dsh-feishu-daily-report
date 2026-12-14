@@ -554,6 +554,7 @@
     function Page() {
       const [preview, setPreview] = React.useState(null);
       const [previewDate, setPreviewDate] = React.useState(null);
+      const [deliveredToday, setDeliveredToday] = React.useState(null);
       const { busy, status, setStatus, run } = useAction();
       const { data, patch, draftText, draftDate, editDraft, loaded, error, notice, refresh, applyRuntime, saved } = useReportState(busy);
       const promptRef = useAutoSizeTextarea(data.prompt);
@@ -563,7 +564,9 @@
           setPreview(null);
           setPreviewDate(null);
         }
-      }, [data.date, previewDate]);
+        if (deliveredToday && data.date && deliveredToday !== data.date) setDeliveredToday(null);
+      }, [data.date, previewDate, deliveredToday]);
+      const sent = Boolean(data.sentToday) || Boolean(deliveredToday) && deliveredToday === data.date;
       function mutate(key, path, body, message, { draft = false, config = false } = {}) {
         return run(key, async () => {
           try {
@@ -575,6 +578,7 @@
           }
         }, message, "正在处理…", async (result) => {
           applyRuntime(result);
+          if (result?.result?.delivered && data.date) setDeliveredToday(data.date);
           if (config) saved();
           await refresh({ draft });
         });
@@ -619,7 +623,12 @@
           }
         );
       }
-      const sendMessage = (label) => (result) => result.result.reason === "already-sent" ? "今日日报已经发送，无需重复发送" : label;
+      const sendMessage = (label) => (result) => {
+        const outcome = result.result || {};
+        if (outcome.reason === "already-sent") return "今日日报已经发送，无需重复发送";
+        if (outcome.delivered) return "今日日报已发送，不会重复投递";
+        return label;
+      };
       function sendPreview() {
         return mutate("preview-send", "/draft/send", { text: preview, date: previewDate }, sendMessage("预览已发送"));
       }
@@ -687,13 +696,13 @@
             h(Button, { primary: true, disabled: blocked, onClick: save }, "保存配置"),
             h(Button, { disabled: blocked || !connected, onClick: () => run("test", () => api("/test", { method: "POST", body: {} }), "测试消息已发出") }, "测试 Webhook"),
             h(Button, { disabled: blocked, onClick: previewReport }, "预览提交"),
-            h(Button, { primary: true, disabled: blocked || !connected || data.sentToday, onClick: () => mutate("now", "/now", {}, "已在后台新会话中生成并发送") }, "立即生成并发送"),
+            h(Button, { primary: true, disabled: blocked || !connected || sent, onClick: () => mutate("now", "/now", {}, "已在后台新会话中生成并发送") }, "立即生成并发送"),
             h(Button, { disabled: Boolean(busy), onClick: () => run("state-load", () => refresh(), "状态已重新读取", "正在读取状态…") }, "重新读取状态")
           ),
           data.draftReady || draftText ? h(DraftEditor, {
             text: draftText,
             disabled: blocked,
-            sent: data.sentToday,
+            sent,
             ready: Boolean(draftDate),
             onChange: editDraft,
             onReload: reloadDraft,
@@ -710,7 +719,7 @@
             onSend: sendPreview,
             onSave: savePreviewAsDraft,
             disabled: blocked,
-            sent: data.sentToday,
+            sent,
             ready: Boolean(previewDate)
           }) : null
         )

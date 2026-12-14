@@ -2,7 +2,7 @@ import { errorMessage } from '../utils/error.js'
 import { json, readBody } from '../utils/http.js'
 import { readPublicState } from './status.js'
 import { readHostConfig as readConfig, applyConfig } from './config.js'
-import { patchState } from './state.js'
+import { patchState, markSent } from './state.js'
 import { today, readDraft, writeDraft } from './draft.js'
 import { invokeDirect, sendDraft, sendTestCard, previewCollect } from './report.js'
 import { invokePreview, waitForPreview } from './preview.js'
@@ -79,7 +79,13 @@ export function createRoutes(ctx, scheduleAll) {
         assertCurrentDate(body, date)
         if (hasText) writeDraft(date, body.text)
         const result = await sendDraft(date)
-        const outcome = result.ok ? (result.marked === false ? 'sent-unmarked' : 'sent-by-user') : (result.reason || 'not-sent')
+        // 已投递即补记 sentDate，sentToday 据此禁用发送按钮，避免重投。
+        if (result.delivered) {
+          try { markSent(date) } catch { /* 状态写不进去也改变不了「已投递」这个事实 */ }
+        }
+        const outcome = result.ok
+          ? (result.delivered || result.marked !== false ? 'sent-by-user' : 'sent-unmarked')
+          : (result.reason || 'not-sent')
         patchState({ lastRunAt: Date.now(), lastResult: outcome })
         return json({ ok: true, result, ...readPublicState() })
       },

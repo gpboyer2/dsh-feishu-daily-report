@@ -58,14 +58,15 @@ async function main() {
       if (alreadySent()) return { ok: false, reason: 'already-sent', date }
       guard()
       const receipt = await postReportCard(webhook, title, text)
-      if (noMark) return { ok: true, ...receipt, chars: text.length, date, marked: false }
+      // 投递成功后无条件标记 sentDate，是否易主不影响已投递事实。
+      const delivered = true
+      if (noMark) return { ok: true, ...receipt, chars: text.length, date, delivered, marked: false }
       try {
-        guard()
         markSent(date)
-        return { ok: true, ...receipt, chars: text.length, date, marked: true }
+        return { ok: true, ...receipt, chars: text.length, date, delivered, marked: true }
       } catch (error) {
-        // 卡片已经发出：如实报告「已投递但没标记」，调用方不要再重发。
-        return { ok: true, ...receipt, chars: text.length, date, marked: false, markError: errorMessage(error) }
+        // 标记失败（状态文件损坏等）如实报告，但 delivered 让调用方认定已投递，绝不重投。
+        return { ok: true, ...receipt, chars: text.length, date, delivered, marked: false, markError: errorMessage(error) }
       }
     })
   } catch (error) {

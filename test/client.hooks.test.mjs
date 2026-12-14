@@ -56,6 +56,22 @@ test('关闭定时后 null 也完整回填，而不是保留旧时间', async (t
   await waitFor(() => assert.match(container.querySelector('.fdr-next').textContent, /未安排/))
 })
 
+test('投递成功但状态未标记时，仍锁定发送按钮并明确提示已发送', async (t) => {
+  const f = fixture(t)
+  f.setDraft('今天完成了日报。')
+  // 回执 delivered 为真，但权威状态仍是 sentToday:false，模拟标记失败。
+  f.handlers.set('POST /draft/send', () => response({
+    ok: true, result: { ok: true, delivered: true, marked: false }, ...f.state,
+  }))
+  const { user } = await page()
+  const draft = await screen.findByRole('textbox', { name: '待确认草稿' })
+  await user.click(button('发送这份草稿'))
+  await waitFor(() => assert.match(screen.getByRole('status').textContent, /今日日报已发送，不会重复投递/))
+  assert.equal(button('发送这份草稿').disabled, true, '已投递必须禁用发送，不能再点出第二张卡')
+  assert.equal(button('立即生成并发送').disabled, true)
+  assert.equal(f.calls.filter((c) => c.path === '/draft/send').length, 1, '只投递一次')
+})
+
 test('操作未完成时所有业务按钮与编辑禁用，直到状态刷新也完成', async (t) => {
   const f = fixture(t)
   const saving = deferred(), refreshing = deferred()

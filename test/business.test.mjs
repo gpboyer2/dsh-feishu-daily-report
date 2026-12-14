@@ -83,7 +83,7 @@ test('保存 → 预览 → 编辑存草稿 → 编辑发送 → 刷新状态 �
   assert.match(container.querySelector('.fdr-next').textContent, /草稿已就绪/)
   await user.clear(draft); await user.type(draft, '最终编辑的日报正文')
   await user.click(button('发送这份草稿'))
-  await waitFor(() => assert.match(screen.getByRole('status').textContent, /草稿已发送/), { timeout: 10000 })
+  await waitFor(() => assert.match(screen.getByRole('status').textContent, /今日日报已发送，不会重复投递/), { timeout: 10000 })
   assert.equal(received.length, 1)
   assert.equal(received[0].card.elements[0].text.content, '最终编辑的日报正文')
   assert.equal(readState().sentDate, today(readHostConfig()))

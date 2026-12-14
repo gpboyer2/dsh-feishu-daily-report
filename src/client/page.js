@@ -16,18 +16,23 @@ export function createComponents(React, options = {}) {
   function Page() {
     const [preview, setPreview] = React.useState(null)
     const [previewDate, setPreviewDate] = React.useState(null)
+    const [deliveredToday, setDeliveredToday] = React.useState(null)
     const { busy, status, setStatus, run } = useAction()
     const { data, patch, draftText, draftDate, editDraft, loaded, error, notice, refresh, applyRuntime, saved } = useReportState(busy)
     const promptRef = useAutoSizeTextarea(data.prompt)
     const blocked = Boolean(busy) || !loaded
 
-    // 业务日期变了：预览文本同样属于上一天，直接作废。
+    // 业务日期变了：预览文本属于上一天，直接作废；本地「已投递」标记也随新一天清空。
     React.useEffect(() => {
       if (previewDate && data.date && previewDate !== data.date) {
         setPreview(null)
         setPreviewDate(null)
       }
-    }, [data.date, previewDate])
+      if (deliveredToday && data.date && deliveredToday !== data.date) setDeliveredToday(null)
+    }, [data.date, previewDate, deliveredToday])
+
+    // 投递成功即本地锁定发送按钮：即使服务端标记 sentDate 失败，回执的 delivered 也禁止再点出第二张卡。
+    const sent = Boolean(data.sentToday) || (Boolean(deliveredToday) && deliveredToday === data.date)
 
     function mutate(key, path, body, message, { draft = false, config = false } = {}) {
       // 失败后也刷新一次：跨日被拒时页面立刻拿到新日期与作废后的草稿。
@@ -40,6 +45,7 @@ export function createComponents(React, options = {}) {
         }
       }, message, '正在处理…', async (result) => {
         applyRuntime(result)
+        if (result?.result?.delivered && data.date) setDeliveredToday(data.date)
         if (config) saved()
         await refresh({ draft })
       })
@@ -83,7 +89,13 @@ export function createComponents(React, options = {}) {
       })
     }
 
-    const sendMessage = (label) => (result) => result.result.reason === 'already-sent' ? '今日日报已经发送，无需重复发送' : label
+    // 投递回执明确告知已发送；sent 本地锁定按钮，用户不会再点出第二张卡。
+    const sendMessage = (label) => (result) => {
+      const outcome = result.result || {}
+      if (outcome.reason === 'already-sent') return '今日日报已经发送，无需重复发送'
+      if (outcome.delivered) return '今日日报已发送，不会重复投递'
+      return label
+    }
     function sendPreview() {
       return mutate('preview-send', '/draft/send', { text: preview, date: previewDate }, sendMessage('预览已发送'))
     }
@@ -126,11 +138,11 @@ export function createComponents(React, options = {}) {
           h(Button, { primary: true, disabled: blocked, onClick: save }, '保存配置'),
           h(Button, { disabled: blocked || !connected, onClick: () => run('test', () => api('/test', { method: 'POST', body: {} }), '测试消息已发出') }, '测试 Webhook'),
           h(Button, { disabled: blocked, onClick: previewReport }, '预览提交'),
-          h(Button, { primary: true, disabled: blocked || !connected || data.sentToday, onClick: () => mutate('now', '/now', {}, '已在后台新会话中生成并发送') }, '立即生成并发送'),
+          h(Button, { primary: true, disabled: blocked || !connected || sent, onClick: () => mutate('now', '/now', {}, '已在后台新会话中生成并发送') }, '立即生成并发送'),
           h(Button, { disabled: Boolean(busy), onClick: () => run('state-load', () => refresh(), '状态已重新读取', '正在读取状态…') }, '重新读取状态')
         ),
         (data.draftReady || draftText) ? h(DraftEditor, {
-          text: draftText, disabled: blocked, sent: data.sentToday, ready: Boolean(draftDate), onChange: editDraft, onReload: reloadDraft,
+          text: draftText, disabled: blocked, sent, ready: Boolean(draftDate), onChange: editDraft, onReload: reloadDraft,
           onSend: () => mutate('draft-send', '/draft/send', { text: draftText, date: draftDate }, sendMessage('草稿已发送')),
         }) : null,
         (error || status || notice || !loaded) ? h('div', {
@@ -138,7 +150,7 @@ export function createComponents(React, options = {}) {
           style: { color: error || /失败|作废/.test(status + notice) ? '#d92d20' : 'var(--dsw-alias-state-success-primary,#17803d)' },
         }, error || [status, notice].filter(Boolean).join('；') || '正在读取配置…') : null,
         preview !== null ? h(PreviewPanel, {
-          text: preview, onChange: setPreview, onSend: sendPreview, onSave: savePreviewAsDraft, disabled: blocked, sent: data.sentToday, ready: Boolean(previewDate),
+          text: preview, onChange: setPreview, onSend: sendPreview, onSave: savePreviewAsDraft, disabled: blocked, sent, ready: Boolean(previewDate),
         }) : null
       )
     )
