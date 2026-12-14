@@ -20,7 +20,7 @@ export function createFields(React) {
     }, props.children)
   }
 
-  function RepositoryFields({ repositories, newRepo, onToggle, onInput, onAdd }) {
+  function RepositoryFields({ repositories, onToggle, onPick, picking }) {
     return h(React.Fragment, null,
       h('div', { className: 'fdr-label' }, '日报来源', h('span', { className: 'fdr-hint' }, '只统计你本人的提交')),
       h('div', { className: 'fdr-repos' }, mergeUnique(DEFAULT_REPOS, repositories).map((repo) => {
@@ -30,12 +30,7 @@ export function createFields(React) {
         )
       })),
       h('div', { className: 'fdr-add' },
-        h('input', {
-          className: 'fdr-input', placeholder: '追加其它本地仓库绝对路径', value: newRepo,
-          onChange: (event) => onInput(event.target.value),
-          onKeyDown: (event) => { if (event.key === 'Enter') { event.preventDefault(); onAdd() } },
-        }),
-        h(Button, { onClick: onAdd }, '添加')
+        h(Button, { onClick: onPick, disabled: picking }, picking ? '正在选择目录…' : '选择目录…')
       )
     )
   }

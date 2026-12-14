@@ -1,7 +1,10 @@
 {
   "webhook": "",
   "prompt": "请根据下面的 Git 提交记录，生成今日工作日报。要求：中文；最多 4 条，每条 1 句（最多 2 句）；每条开头直接写模块名或功能名，只写两件事——改了什么、现在什么能用或什么毛病好了；不要解释技术栈和架构，不要出现「这是一个集成了…的脚手架」这类定义句；不要编造百分比、耗时、效率数字；不要写「做了 A、解决了 B、带来 C」的三段式价值句，一件事说完就停；同一件事合成一条，不要换三种说法写三条；信息不足就少写一条，不要凑字数；不罗列 commit hash、文件名、字段名。",
-  "authors": ["qingguipeng", "卿贵鹏"],
+  "authors": [
+    "qingguipeng",
+    "卿贵鹏"
+  ],
   "repositories": [
     "/Users/peng/Desktop/Project/software-factory",
     "/Users/peng/Desktop/Project/software-factory-simba",
@@ -9,10 +12,10 @@
     "/Users/peng/Desktop/Project/software-factory_efficiency-UnitTestWeaver"
   ],
   "schedule": {
-    "enabled": false,
+    "enabled": true,
     "mode": "daily",
     "time": "17:00",
-    "deadline": "17:30",
+    "deadline": "17:00",
     "askAheadMinutes": 30,
     "timezone": "Asia/Shanghai"
   }

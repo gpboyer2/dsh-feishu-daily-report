@@ -18,6 +18,9 @@ await import('../client.js')
 const internals = globalThis.__FEISHU_DAILY_REPORT_INTERNALS__
 assert.ok(internals && typeof internals.createComponents === 'function')
 
+let nextPickedPath = '/Users/peng/Desktop/Project/picked-repo'
+const pickDirectory = () => Promise.resolve(nextPickedPath)
+
 // —— 极简 React 运行时：只实现本插件用到的 useState / useEffect / createElement ——
 function createMiniReact() {
   const hooks = []
@@ -111,7 +114,7 @@ const STATE = {
   prompt: '按项目分组写日报',
   repositories: ['/Users/peng/Desktop/Project/software-factory'],
   authors: ['qingguipeng'],
-  schedule: { enabled: false, mode: 'daily', deadline: '17:30', askAheadMinutes: 30 },
+  schedule: { enabled: true, mode: 'daily', deadline: '17:00', askAheadMinutes: 30 },
   nextRunAt: null,
   deadlineAt: null,
   draftReady: false,
@@ -152,7 +155,7 @@ async function settle(render, Component, rounds = 12) {
 test('点击「保存配置」有状态反馈，且真的发出 POST /config', async () => {
   calls.length = 0
   const mini = createMiniReact()
-  const { Page } = internals.createComponents(mini.React)
+  const { Page } = internals.createComponents(mini.React, { pickDirectory })
   const renderPage = () => mini.render(Page)
 
   let tree = await settle(renderPage, Page)
@@ -170,7 +173,7 @@ test('点击「保存配置」有状态反馈，且真的发出 POST /config', a
 test('点击「测试 Webhook」有状态反馈', async () => {
   calls.length = 0
   const mini = createMiniReact()
-  const { Page } = internals.createComponents(mini.React)
+  const { Page } = internals.createComponents(mini.React, { pickDirectory })
   const renderPage = () => mini.render(Page)
 
   let tree = await settle(renderPage, Page)
@@ -185,7 +188,7 @@ test('点击「测试 Webhook」有状态反馈', async () => {
 
 test('点击「预览提交」显示日报正文与仓库提交数', async () => {
   const mini = createMiniReact()
-  const { Page } = internals.createComponents(mini.React)
+  const { Page } = internals.createComponents(mini.React, { pickDirectory })
   const renderPage = () => mini.render(Page)
 
   let tree = await settle(renderPage, Page)
@@ -200,7 +203,7 @@ test('点击「预览提交」显示日报正文与仓库提交数', async () =>
 
 test('日报提示词框自动撑高，不出现滚动条', () => {
   const mini = createMiniReact()
-  const { Page } = internals.createComponents(mini.React)
+  const { Page } = internals.createComponents(mini.React, { pickDirectory })
   const tree = mini.render(Page)
   const ta = find(tree, (node) => node.type === 'textarea' && String(node.props.className).includes('fdr-prompt'))
   assert.ok(ta, '提示词框应带 fdr-prompt 类')
@@ -209,44 +212,42 @@ test('日报提示词框自动撑高，不出现滚动条', () => {
 
 test('定时开关可切换 aria-checked', async () => {
   const mini = createMiniReact()
-  const { Page } = internals.createComponents(mini.React)
+  const { Page } = internals.createComponents(mini.React, { pickDirectory })
   const renderPage = () => mini.render(Page)
 
   let tree = await settle(renderPage, Page)
   const toggle = find(tree, (node) => node.type === 'button' && node.props && node.props.role === 'switch')
   assert.ok(toggle, '应渲染出定时开关')
-  assert.equal(toggle.props['aria-checked'], 'false')
+  assert.equal(toggle.props['aria-checked'], 'true', '默认定时发送应已开启')
   assert.doesNotThrow(() => toggle.props.onClick())
 
   tree = await settle(renderPage, Page)
   const after = find(tree, (node) => node.type === 'button' && node.props && node.props.role === 'switch')
-  assert.equal(after.props['aria-checked'], 'true', '开关点击后应变绿（aria-checked=true）')
+  assert.equal(after.props['aria-checked'], 'false', '再点一次应关闭')
 })
 
-test('输入仓库路径并点「添加」后出现新 chip，输入框清空', async () => {
+test('点「选择目录」直接把绝对路径加进来源列表，没有手输框', async () => {
   const mini = createMiniReact()
-  const { Page } = internals.createComponents(mini.React)
+  nextPickedPath = '/Users/peng/Desktop/Project/other-repo'
+  const { Page } = internals.createComponents(mini.React, { pickDirectory })
   const renderPage = () => mini.render(Page)
 
   let tree = await settle(renderPage, Page)
-  const input = find(tree, (node) => node.type === 'input' && node.props && node.props.placeholder === '追加其它本地仓库绝对路径')
-  assert.ok(input, '应有追加仓库输入框')
-  assert.doesNotThrow(() => input.props.onChange({ target: { value: '/Users/peng/Desktop/Project/other-repo' } }))
+  const manual = find(tree, (node) => node.type === 'input' && node.props && node.props.placeholder === '追加其它本地仓库绝对路径')
+  assert.equal(manual, null, '不应再有手输路径的输入框')
+
+  const pick = buttonByText(tree, '选择目录…')
+  assert.ok(pick, '应有选择目录按钮')
+  assert.doesNotThrow(() => pick.props.onClick())
 
   tree = await settle(renderPage, Page)
-  const add = buttonByText(tree, '添加')
-  assert.ok(add)
-  assert.doesNotThrow(() => add.props.onClick())
-
-  tree = await settle(renderPage, Page)
-  assert.match(textOf(tree), /other-repo/, '新仓库应出现在 chip 列表')
-  const inputAfter = find(tree, (node) => node.type === 'input' && node.props && node.props.placeholder === '追加其它本地仓库绝对路径')
-  assert.equal(inputAfter.props.value, '', '添加后输入框应清空')
+  assert.match(textOf(tree), /other-repo/, '选中的目录应出现在 chip 列表')
+  assert.match(textOf(tree), /已添加：\/Users\/peng\/Desktop\/Project\/other-repo/, '应提示已添加的绝对路径')
 })
 
 test('点击「立即生成并发送」有状态反馈', async () => {
   const mini = createMiniReact()
-  const { Page } = internals.createComponents(mini.React)
+  const { Page } = internals.createComponents(mini.React, { pickDirectory })
   const renderPage = () => mini.render(Page)
 
   let tree = await settle(renderPage, Page)

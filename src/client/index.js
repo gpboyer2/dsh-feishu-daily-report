@@ -16,7 +16,15 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__ && typeof window.__
       return {
         inject: ['slots'],
         apply: function (ctx) {
-          const components = createComponents(require('react'))
+          // 目录选择走宿主工作区服务（桌面端会弹系统选目录对话框）。
+          const pickDirectory = function () {
+            const workspace = typeof ctx.get === 'function' ? ctx.get('uiWorkspace') : undefined
+            if (!workspace || typeof workspace.pickDirectory !== 'function') {
+              return Promise.reject(new Error('当前环境不支持目录选择，请在 DSH 桌面端使用'))
+            }
+            return workspace.pickDirectory()
+          }
+          const components = createComponents(require('react'), { pickDirectory })
           ctx.effect(() => {
             const style = document.createElement('style')
             style.setAttribute('data-plugin', PLUGIN_ID)

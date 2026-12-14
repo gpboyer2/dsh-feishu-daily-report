@@ -49,7 +49,7 @@
       prompt: "",
       repositories: [],
       authors: [],
-      schedule: { enabled: false, mode: "daily", deadline: "17:30", askAheadMinutes: 30 },
+      schedule: { enabled: true, mode: "daily", deadline: "17:00", askAheadMinutes: 30 },
       nextRunAt: null,
       deadlineAt: null,
       draftReady: false,
@@ -137,7 +137,7 @@
         onClick: props.onClick
       }, props.children);
     }
-    function RepositoryFields({ repositories, newRepo, onToggle, onInput, onAdd }) {
+    function RepositoryFields({ repositories, onToggle, onPick, picking }) {
       return h(
         React.Fragment,
         null,
@@ -154,19 +154,7 @@
         h(
           "div",
           { className: "fdr-add" },
-          h("input", {
-            className: "fdr-input",
-            placeholder: "追加其它本地仓库绝对路径",
-            value: newRepo,
-            onChange: (event) => onInput(event.target.value),
-            onKeyDown: (event) => {
-              if (event.key === "Enter") {
-                event.preventDefault();
-                onAdd();
-              }
-            }
-          }),
-          h(Button, { onClick: onAdd }, "添加")
+          h(Button, { onClick: onPick, disabled: picking }, picking ? "正在选择目录…" : "选择目录…")
         )
       );
     }
@@ -247,15 +235,15 @@
   }
 
   // src/client/page.js
-  function createComponents(React) {
+  function createComponents(React, options = {}) {
     const h = React.createElement;
+    const pickDirectory = typeof options.pickDirectory === "function" ? options.pickDirectory : null;
     const { Field, Button, RepositoryFields, ScheduleFields, DraftEditor, PreviewPanel } = createFields(React);
     const useAction = createUseAction(React);
     const useAutoSizeTextarea = createUseAutoSizeTextarea(React);
     function Page() {
       const [data, setData] = React.useState(initialData());
       const [preview, setPreview] = React.useState("");
-      const [newRepo, setNewRepo] = React.useState("");
       const [draftText, setDraftText] = React.useState("");
       function patch(next) {
         setData((prev) => ({ ...prev, ...next }));
@@ -277,11 +265,23 @@
       function save() {
         return run("save", () => api("/config", { method: "POST", body: configBody(data) }), "配置已保存");
       }
-      function addRepo() {
-        const value = newRepo.trim();
-        if (!value || data.repositories.includes(value)) return;
-        patch({ repositories: data.repositories.concat([value]) });
-        setNewRepo("");
+      function pickRepo() {
+        if (!pickDirectory) {
+          setStatus("当前环境不支持目录选择，请在 DSH 桌面端使用");
+          return;
+        }
+        return run("pick", () => pickDirectory(), "", "正在打开目录选择…").then((picked) => {
+          if (!picked) {
+            setStatus("已取消选择");
+            return;
+          }
+          if (data.repositories.includes(picked)) {
+            setStatus("这个目录已经在列表里了：" + picked);
+            return;
+          }
+          patch({ repositories: data.repositories.concat([picked]) });
+          setStatus("已添加：" + picked + "（记得点「保存配置」）");
+        });
       }
       function previewReport() {
         return run(
@@ -336,9 +336,8 @@
           h("div", { className: "fdr-sep" }),
           h(RepositoryFields, {
             repositories: data.repositories,
-            newRepo,
-            onInput: setNewRepo,
-            onAdd: addRepo,
+            onPick: pickRepo,
+            picking: busy === "pick",
             onToggle: (repo) => patch({ repositories: toggleItem(data.repositories, repo) })
           }),
           h("div", { className: "fdr-sep" }),
@@ -425,7 +424,14 @@
         return {
           inject: ["slots"],
           apply: function(ctx) {
-            const components = createComponents(require2("react"));
+            const pickDirectory = function() {
+              const workspace = typeof ctx.get === "function" ? ctx.get("uiWorkspace") : void 0;
+              if (!workspace || typeof workspace.pickDirectory !== "function") {
+                return Promise.reject(new Error("当前环境不支持目录选择，请在 DSH 桌面端使用"));
+              }
+              return workspace.pickDirectory();
+            };
+            const components = createComponents(require2("react"), { pickDirectory });
             ctx.effect(() => {
               const style = document.createElement("style");
               style.setAttribute("data-plugin", PLUGIN_ID);

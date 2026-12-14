@@ -4,8 +4,9 @@ import { initialData, configBody, formatPreview } from './model.js'
 import { createUseAction, createUseAutoSizeTextarea } from './hooks.js'
 import { createFields } from './components.js'
 
-export function createComponents(React) {
+export function createComponents(React, options = {}) {
   const h = React.createElement
+  const pickDirectory = typeof options.pickDirectory === 'function' ? options.pickDirectory : null
   const { Field, Button, RepositoryFields, ScheduleFields, DraftEditor, PreviewPanel } = createFields(React)
   const useAction = createUseAction(React)
   const useAutoSizeTextarea = createUseAutoSizeTextarea(React)
@@ -13,7 +14,6 @@ export function createComponents(React) {
   function Page() {
     const [data, setData] = React.useState(initialData())
     const [preview, setPreview] = React.useState('')
-    const [newRepo, setNewRepo] = React.useState('')
     const [draftText, setDraftText] = React.useState('')
     function patch(next) { setData((prev) => ({ ...prev, ...next })) }
     const { busy, status, setStatus, run } = useAction(patch)
@@ -37,11 +37,20 @@ export function createComponents(React) {
       return run('save', () => api('/config', { method: 'POST', body: configBody(data) }), '配置已保存')
     }
 
-    function addRepo() {
-      const value = newRepo.trim()
-      if (!value || data.repositories.includes(value)) return
-      patch({ repositories: data.repositories.concat([value]) })
-      setNewRepo('')
+    function pickRepo() {
+      if (!pickDirectory) {
+        setStatus('当前环境不支持目录选择，请在 DSH 桌面端使用')
+        return
+      }
+      return run('pick', () => pickDirectory(), '', '正在打开目录选择…').then((picked) => {
+        if (!picked) { setStatus('已取消选择'); return }
+        if (data.repositories.includes(picked)) {
+          setStatus('这个目录已经在列表里了：' + picked)
+          return
+        }
+        patch({ repositories: data.repositories.concat([picked]) })
+        setStatus('已添加：' + picked + '（记得点「保存配置」）')
+      })
     }
 
     function previewReport() {
@@ -76,7 +85,7 @@ export function createComponents(React) {
         ),
         h('div', { className: 'fdr-sep' }),
         h(RepositoryFields, {
-          repositories: data.repositories, newRepo, onInput: setNewRepo, onAdd: addRepo,
+          repositories: data.repositories, onPick: pickRepo, picking: busy === 'pick',
           onToggle: (repo) => patch({ repositories: toggleItem(data.repositories, repo) }),
         }),
         h('div', { className: 'fdr-sep' }),

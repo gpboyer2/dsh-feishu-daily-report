@@ -8,7 +8,7 @@ export const DEFAULT_REPOS = [
 export function initialData() {
   return {
     webhook: '', webhookMasked: '', prompt: '', repositories: [], authors: [],
-    schedule: { enabled: false, mode: 'daily', deadline: '17:30', askAheadMinutes: 30 },
+    schedule: { enabled: true, mode: 'daily', deadline: '17:00', askAheadMinutes: 30 },
     nextRunAt: null, deadlineAt: null, draftReady: false, sentDate: null,
   }
 }
