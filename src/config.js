@@ -19,6 +19,12 @@ export function readHostConfig() {
   return readConfig({ seed: true })
 }
 
+/** 日报署名：优先取 authors 里的中文名，取不到就退回第一个作者。 */
+export function displayName(config) {
+  const authors = (config.authors || []).filter(Boolean)
+  return authors.find((name) => /[\u4e00-\u9fa5]/.test(name)) || authors[0] || '我'
+}
+
 export function writeConfig(patch) {
   const next = { ...readHostConfig(), ...patch }
   writeJson(CONFIG_PATH, next)

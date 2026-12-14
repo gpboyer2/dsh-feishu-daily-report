@@ -179,6 +179,8 @@ test('review prompt asks the user before sending', async () => {
   assert.equal(sessionId, 'session-test')
   const text = prompts[0].content[0].text
   assert.match(text, /ask_user_question/)
+  assert.match(text, /署名：卿贵鹏/, '提示词应带上日报署名')
+  assert.match(text, /日期：2026-12-11/)
   assert.match(text, /draft-2026-12-11\.md/)
   assert.match(text, /不要发送/)
 })
