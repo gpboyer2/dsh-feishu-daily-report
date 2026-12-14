@@ -8,7 +8,7 @@
 ![Node.js](https://img.shields.io/badge/Node.js-22%2B-339933?style=flat-square&logo=node.js&logoColor=white)
 ![JavaScript](https://img.shields.io/badge/JavaScript-ESM-F7DF1E?style=flat-square&logo=javascript&logoColor=black)
 ![Cordis](https://img.shields.io/badge/Cordis-plugin-FF6B6B?style=flat-square)
-![tests](https://img.shields.io/badge/tests-185-brightgreen?style=flat-square)
+![tests](https://img.shields.io/badge/tests-automated-brightgreen?style=flat-square)
 ![license](https://img.shields.io/badge/license-MIT-brightgreen?style=flat-square)
 
 一个 DeepSeek Harness（DSH）插件。它把「挑几个 Git 仓库 → 收集你本人的提交 → 按提示词组织日报 → 发到飞书机器人」做成一条定时流水线。你只定发送时间；插件提前把草稿生成好给你看、允许直接改全文，到点自动发出去。
@@ -138,7 +138,7 @@ npm test
 
 改 Web 页面或浏览器公共工具后，编辑 `src/client/` 或对应 `utils/`，再运行 `npm run build` 更新 `client.js`，不要直接修改构建产物；构建号只在 `package.json` 维护，打包脚本负责注入。esbuild 只作为开发依赖；运行时仍使用宿主提供的 React，不引入新的运行时依赖。
 
-185 项回归（含参数化子测试）覆盖 Host 七条路由、配置与错误边界、JSON null/非 JSON/假值请求体、完整状态回填、并发发送文件锁及定时器重排和销毁。客户端使用真实 React/ReactDOM（StrictMode）、React Testing Library、user-event 与 jsdom，覆盖互斥操作、迟到响应、卸载、未保存编辑保护及清空预览。完整业务测试贯穿「保存 → 预览 → 编辑存草稿 → 编辑发送 → 状态刷新 → 已发后测试连接」，使用实际 Host 路由、真实发送子进程和本地回环 Webhook；会话模型仅用确定性测试替身，不依赖生产 Webhook 或本机真实 `config.json`。测试同时检查 `client.js` 与模块化源码构建结果完全一致。
+自动化回归（含参数化子测试）覆盖 Host 全部路由、配置与错误边界、JSON null/非 JSON/假值请求体、完整状态回填、并发发送文件锁及定时器重排和销毁。客户端使用真实 React/ReactDOM（StrictMode）、React Testing Library、user-event 与 jsdom，覆盖互斥操作、迟到响应、卸载、未保存编辑保护及清空预览。完整业务测试贯穿「保存 → 预览 → 编辑存草稿 → 编辑发送 → 状态刷新 → 已发后测试连接」，使用实际 Host 路由、真实发送子进程和本地回环 Webhook；会话模型仅用确定性测试替身，不依赖生产 Webhook 或本机真实 `config.json`。测试同时检查 `client.js` 与模块化源码构建结果完全一致。
 
 测试开发环境要求 Node.js 22.13+（jsdom 29 的兼容范围）；插件运行时仍支持 Node.js 22+，不增加生产依赖。
 

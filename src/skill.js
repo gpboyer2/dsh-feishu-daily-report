@@ -1,5 +1,5 @@
-// 插件自带的技能注册：技能随插件分发，删掉 ~/.dsh/skills 里的临时副本后，
-// 模型仍能从插件拿到同名技能。SKILL.md 不在时由入口决定不注册，不把缺失文件抛给宿主。
+// 可选技能注册：本仓库当前不随包分发 SKILL.md，入口据此不注册 provider。
+// 保留此模块供日后随包分发技能时使用；SKILL.md 不存在时由入口跳过，不向宿主抛错。
 import { readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'

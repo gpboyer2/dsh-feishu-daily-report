@@ -35,8 +35,7 @@
     "dsh-plugin",
     "feishu",
     "webhook",
-    "daily-report",
-    "skill"
+    "daily-report"
   ],
   "engines": {
     "node": ">=22"

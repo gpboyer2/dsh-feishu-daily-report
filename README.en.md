@@ -8,7 +8,7 @@
 ![Node.js](https://img.shields.io/badge/Node.js-22%2B-339933?style=flat-square&logo=node.js&logoColor=white)
 ![JavaScript](https://img.shields.io/badge/JavaScript-ESM-F7DF1E?style=flat-square&logo=javascript&logoColor=black)
 ![Cordis](https://img.shields.io/badge/Cordis-plugin-FF6B6B?style=flat-square)
-![tests](https://img.shields.io/badge/tests-185-brightgreen?style=flat-square)
+![tests](https://img.shields.io/badge/tests-automated-brightgreen?style=flat-square)
 ![license](https://img.shields.io/badge/license-MIT-brightgreen?style=flat-square)
 
 A DeepSeek Harness plugin that turns selected Git repositories into a daily report sent through a Feishu custom bot. You only set the send time; the plugin collects your own commits, prepares the draft ahead of time so you can review and edit it, and sends on time.
@@ -93,12 +93,12 @@ Build tests guard the utility dependency direction, browser safety, generated bu
 ```sh
 npm ci
 npm run build
-npm test   # 185 checks including parameterized subtests
+npm test   # automated regression suite, including parameterized subtests
 ```
 
 Edit `src/client/` or its browser-safe utilities, then rebuild `client.js`; do not hand-edit the generated bundle. All testing packages are development-only; React remains provided by the Host and there are no new production dependencies. Development tests require Node.js 22.13+ for jsdom 29; plugin runtime support stays at Node.js 22+.
 
-The 185 checks use real React/ReactDOM with StrictMode, React Testing Library, user-event and jsdom rather than a hand-written React simulation. Coverage includes JSON null/non-JSON/falsy bodies, action mutexes, state hydration, stale responses, unmount cleanup, local edit preservation, editable empty previews, concurrent delivery, and timer disposal. An end-to-end local test uses actual Host routes, the sender subprocess and a localhost webhook, with only the model session replaced by a deterministic fixture. No private `config.json` or production webhook is required.
+The automated regression suite uses real React/ReactDOM with StrictMode, React Testing Library, user-event and jsdom rather than a hand-written React simulation. Coverage includes JSON null/non-JSON/falsy bodies, action mutexes, state hydration, stale responses, unmount cleanup, local edit preservation, editable empty previews, concurrent delivery, and timer disposal. An end-to-end local test uses actual Host routes, the sender subprocess and a localhost webhook, with only the model session replaced by a deterministic fixture. No private `config.json` or production webhook is required.
 
 ### State contract
 

@@ -62,9 +62,10 @@ if (env.PR_TITLE && !TITLE_RE.test(env.PR_TITLE)) problems.push('PR 标题不合
 const subjects = git('log', '--no-merges', '--format=%s', B + '..HEAD').trim().split('\n').filter(Boolean);
 if (subjects.length > 1 && env.PR_TITLE && subjects.includes(env.PR_TITLE.trim())) problems.push('PR 标题照抄了单条 commit：' + env.PR_TITLE + '（多提交 PR 请写覆盖全部改动的聚合标题）');
 
-// 6) 外部贡献越界：只允许 plugins/examples/docs
+// 6) 外部贡献越界：允许本仓真实业务目录与已登记文档
 if (actor && actor !== owner && !isBot) {
-  const bad = changed.filter((f) => !/^(plugins\/|examples\/|docs\/)/.test(f));
+  const allowed = /^(src\/|utils\/|scripts\/|test\/|docs\/)/;
+  const bad = changed.filter((f) => !allowed.test(f));
   if (bad.length) problems.push('外部贡献越界：' + bad.slice(0,10).join(', '));
 }
 const lines = ['### 本次 PR 变更影响','', '- 分支：' + (headRef || '(未知)') + (branchOk ? '' : '（不合规）'), '- 改动文件：' + changed.length, '- 删除文件：' + deleted.length];

@@ -89,9 +89,18 @@ const NEW_FILE_DIRS = ['src/', 'utils/', 'scripts/', 'test/'];
 /** 允许新增文件的扩展名：代码、测试与随包配置 */
 const NEW_FILE_EXTS = new Set(['.js', '.mjs', '.cjs', '.ts', '.tsx', '.jsx', '.vue', '.json', '.svg', '.yml', '.yaml']);
 
-/** 新增文件是否属于业务代码、测试或随包配置；文档、台账、笔记、报告一律不算 */
-export function isBusinessAddition(file) {
-  return NEW_FILE_DIRS.some((dir) => file.startsWith(dir)) && NEW_FILE_EXTS.has(path.extname(file).toLowerCase());
+/** 规则文档新增的放行开关，由环境变量控制。 */
+const ALLOW_NEW_RULE_DOC = process.env.FDR_ALLOW_NEW_RULE_DOC === '1';
+/** 规则文档目录。 */
+const RULE_DOC_DIR = 'docs/agents/';
+
+/**
+ * 规则文档新增的显式放行开关，默认拒绝；FDR_ALLOW_NEW_RULE_DOC=1 时允许 docs/agents 下新增 .md。
+ * @param {{allowRuleDoc?: boolean}} options 放行开关，默认读环境变量
+ */
+export function isBusinessAddition(file, { allowRuleDoc = ALLOW_NEW_RULE_DOC } = {}) {
+  if (NEW_FILE_DIRS.some((dir) => file.startsWith(dir)) && NEW_FILE_EXTS.has(path.extname(file).toLowerCase())) return true;
+  return allowRuleDoc && file.startsWith(RULE_DOC_DIR) && path.extname(file).toLowerCase() === '.md';
 }
 
 const problems = [];
@@ -280,7 +289,7 @@ function runStaged(layout) {
   for (const file of files) {
     inspectFile(file, layout, { renamedFrom: renames.get(file) || null });
     if (!isBusinessAddition(file)) {
-      problems.push(`非业务文件禁止新增：${file}\n     → 只允许在 ${NEW_FILE_DIRS.join('、')} 下新增代码、测试与随包配置；台账、清单、笔记、报告要用户当次明确要求。`);
+      problems.push(`非业务文件禁止新增：${file}\n     → 只允许在 ${NEW_FILE_DIRS.join('、')} 下新增代码、测试与随包配置；台账、清单、笔记、报告一律不入库。确属用户当次明确要求的规则文档，在 ${RULE_DOC_DIR} 下新增 .md 时带 FDR_ALLOW_NEW_RULE_DOC=1 放行。`);
     }
   }
   return files.length;
