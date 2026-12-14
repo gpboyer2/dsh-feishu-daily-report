@@ -1,7 +1,8 @@
 # 目录布局
 
 入库范围只认下面这棵树：目录与根级文件都要在这里登记，没登记的由 `scripts/check-layout.mjs` 拦。
-要新建目录或根级文件，先把条目写进这棵树，再提交。
+根级文件与目录清单已冻结：新增只允许 `src/`、`utils/`、`scripts/`、`test/` 下的代码、测试与随包配置。
+台账、清单、笔记、报告、草稿这类非业务文件一律不入库；确需新增，必须由用户当次明确要求，否则门禁直接拦。
 
 ```text
 dsh-feishu-daily-report/
@@ -19,7 +20,6 @@ dsh-feishu-daily-report/
 ├── utils/                   纯函数工具
 ├── .gitignore
 ├── CONTRIBUTING.md
-├── ISSUES.md                 暂缓处理问题的台账
 ├── README.md
 ├── README.en.md
 ├── client.js                构建产物，入库供插件加载
@@ -41,7 +41,8 @@ dsh-feishu-daily-report/
 | 纯函数工具 | `utils/` |
 | 用例 | `test/` |
 | 提交前检查、开发脚本 | `scripts/`，公共库在 `scripts/check-utils/` |
-| 规则文档 | `docs/agents/` |
+| 规则文档 | `docs/agents/`，新增要用户当次明确要求 |
 | CI 与 PR 守卫 | `.github/` |
 | 提交钩子 | `.githooks/pre-commit`，不另造钩子 |
 | 本机配置与提示词 | `config.json`、`prompt.txt`，已 gitignore，不入库 |
+| 台账、清单、笔记、报告等非业务文件 | 不入库；只有用户当次明确要求才允许，否则门禁直接拦 |

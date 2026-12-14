@@ -10,11 +10,16 @@ import { fileURLToPath } from 'node:url';
 /** 仓库根目录 */
 export const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 
-/** 默认跳过：依赖、版本库、构建产物、虚拟环境 */
-export const DEFAULT_SKIP_DIRS = new Set([
+/** 所有检查器共同的跳过目录：依赖、版本库、构建产物、覆盖率、虚拟环境；专项目录各自叠加。 */
+export const BASE_SKIP_DIRS = new Set([
   'node_modules', '.git', 'dist', 'target', 'build', 'coverage',
-  '.venv', 'venv', '__pycache__',
+  '.venv', 'venv', '__pycache__', '.tox',
 ]);
+
+/** 某个检查器实际使用的跳过集合：公共基线叠加它自己的专项目录，口径不再各写一份。 */
+export function skipDirs(extra = []) {
+  return new Set([...BASE_SKIP_DIRS, ...extra]);
+}
 
 /** 当前脚本是否被直接 node 执行（被别的脚本 import 时不成立）。 */
 export function isMain(importMetaUrl) {
@@ -49,6 +54,16 @@ export function readIfExists(file) {
   return fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
 }
 
+/** 读 JSON：文件不存在返回 fallback；格式损坏直接点名报错，不静默当成空配置。 */
+export function readJsonFile(file, fallback = null) {
+  if (!fs.existsSync(file)) return fallback;
+  try {
+    return JSON.parse(fs.readFileSync(file, 'utf8'));
+  } catch (error) {
+    throw new Error(`${file} 不是合法 JSON：${error.message}`);
+  }
+}
+
 /** 本次暂存区改动的文件 */
 export function stagedFiles(diffFilter = 'ACMR') {
   return git(['diff', '--cached', '--name-only', `--diff-filter=${diffFilter}`])
@@ -56,7 +71,7 @@ export function stagedFiles(diffFilter = 'ACMR') {
 }
 
 /** 递归收集文件；include 收到文件名与绝对路径，skipDirs 决定不进的目录；目录不存在视作没有文件 */
-export function walkFiles(dir, { include = () => true, skipDirs = DEFAULT_SKIP_DIRS } = {}) {
+export function walkFiles(dir, { include = () => true, skipDirs = BASE_SKIP_DIRS } = {}) {
   const out = [];
   const walk = (current) => {
     if (!fs.existsSync(current)) return;

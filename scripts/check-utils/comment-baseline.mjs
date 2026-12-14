@@ -7,6 +7,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { readJsonFile } from './common.mjs';
 
 /** 基线文件结构版本，字段变了就递增。 */
 export const BASELINE_VERSION = 1;
@@ -32,15 +33,8 @@ export function buildBaselineIndex(items) {
 
 /** 读基线：文件不存在按空台账处理；格式损坏直接抛错并带上路径，不静默吞掉。 */
 export function loadBaseline(file) {
-  if (!fs.existsSync(file)) {
-    return { version: BASELINE_VERSION, keys: new Set() };
-  }
-  let parsed;
-  try {
-    parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
-  } catch (error) {
-    throw new Error(`注释基线读不出来：${file}（${error.message}）`);
-  }
+  const parsed = readJsonFile(file);
+  if (!parsed) return { version: BASELINE_VERSION, keys: new Set() };
   const keys = Array.isArray(parsed.keys) ? parsed.keys : [];
   return { version: parsed.version || BASELINE_VERSION, keys: new Set(keys) };
 }

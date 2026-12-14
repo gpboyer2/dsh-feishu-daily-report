@@ -4,7 +4,7 @@
 
 ## 允许
 
-- 在 `plugins/`、`examples/`、`docs/` 下新增内容
+- 在 `src/`、`utils/`、`scripts/`、`test/` 下新增业务代码、测试与随包配置
 
 ## 不允许（PR Guard 会拦）
 

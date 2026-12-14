@@ -6,7 +6,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { REPO_ROOT, git, isMain } from './check-utils/common.mjs';
+import { REPO_ROOT, git, isMain, readJsonFile } from './check-utils/common.mjs';
 
 const PKG_FILE = 'package.json';
 const HOOK_FILE = '.githooks/pre-commit';
@@ -16,17 +16,6 @@ const PROMPT_EXAMPLE = 'prompt.txt.example';
 
 /** 飞书机器人 Webhook：带 token 的完整地址，入库即泄露 */
 const WEBHOOK = /open\.feishu\.cn\/open-apis\/bot\/v2\/hook\/[A-Za-z0-9-]+/;
-
-/** 读 JSON；文件不存在返回 null，解析失败直接抛错，不静默当成空配置 */
-function readJson(file) {
-  const abs = path.join(REPO_ROOT, file);
-  if (!fs.existsSync(abs)) return null;
-  try {
-    return JSON.parse(fs.readFileSync(abs, 'utf8'));
-  } catch (error) {
-    throw new Error(`${file} 不是合法 JSON：${error.message}`);
-  }
-}
 
 /** package.json 里声明的入口、导出与补丁文件都得真的存在 */
 export function checkPackageEntries(pkg) {
@@ -114,7 +103,7 @@ export function checkExamples() {
 }
 
 function main() {
-  const pkg = readJson(PKG_FILE);
+  const pkg = readJsonFile(path.join(REPO_ROOT, PKG_FILE));
   const hookText = fs.existsSync(path.join(REPO_ROOT, HOOK_FILE))
     ? fs.readFileSync(path.join(REPO_ROOT, HOOK_FILE), 'utf8')
     : '';
@@ -122,7 +111,13 @@ function main() {
   const groups = [
     [`${PKG_FILE} 入口`, pkg ? checkPackageEntries(pkg) : [`缺少 ${PKG_FILE}`]],
     [`${HOOK_FILE} 调用链`, hookText ? checkHookScripts(hookText) : [`缺少 ${HOOK_FILE}：提交前检查不会生效`]],
-    ['配置样例', [...checkConfigKeys(readJson(CONFIG_EXAMPLE), readJson(CONFIG_RUNTIME)), ...checkExamples()]],
+    ['配置样例', [
+      ...checkConfigKeys(
+        readJsonFile(path.join(REPO_ROOT, CONFIG_EXAMPLE)),
+        readJsonFile(path.join(REPO_ROOT, CONFIG_RUNTIME)),
+      ),
+      ...checkExamples(),
+    ]],
     ['入库密钥', checkNoSecretInTracked()],
   ];
 

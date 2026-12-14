@@ -8,7 +8,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { addedLineNumbers } from './check-utils/diff-lines.mjs';
-import { isMain, REPO_ROOT, git, rel, stagedFiles, walkFiles } from './check-utils/common.mjs';
+import { isMain, REPO_ROOT, git, rel, skipDirs, stagedFiles, walkFiles } from './check-utils/common.mjs';
 import {
   collectCandidates,
   collectJsBlocks,
@@ -31,11 +31,8 @@ const LIMIT = CONFIG.limit;
 /** 范围体检的存量：这些测试文件读组件源码属于历史欠账，改造时收回，新增同类一律拦 */
 const SCOPE_BASELINE = new Set(CONFIG.scopeBaseline ?? []);
 
-/** 计数与体检都跳过的目录：依赖、版本库、构建产物、虚拟环境、本机排查与运行产物 */
-const SKIP_DIRS = new Set([
-  'node_modules', '.git', 'dist', 'target', 'build', 'coverage',
-  '.venv', 'venv', '__pycache__', '.tox', '.m2', 'logs', 'local-check', 'output', 'tmp',
-]);
+/** 计数与体检都跳过的目录：公共基线之外再加本机排查与运行产物 */
+const SKIP_DIRS = skipDirs(['.m2', 'logs', 'local-check', 'output', 'tmp']);
 
 /** 工具自测：scripts/ 下的测试文件参与范围体检，但不计入项目用例 */
 const TOOL_TEST = /\.(spec|test)\.[cm]?[jt]sx?$|(Test|Tests)\.java$|^test_.*\.py$|.*_test\.py$/;

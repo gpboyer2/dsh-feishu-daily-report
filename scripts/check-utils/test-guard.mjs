@@ -6,7 +6,7 @@
 
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { rel, walkFiles } from "./common.mjs";
+import { readJsonFile, rel, skipDirs, walkFiles } from "./common.mjs";
 import { codeView } from "./source-lexer.mjs";
 
 const CJK = /[\u4e00-\u9fa5]/;
@@ -241,11 +241,8 @@ export const VIOLATION_LABEL = {
   copy: "断言界面文案",
 };
 
-/** 遍历测试文件时跳过的目录 */
-const SKIP_DIRS = new Set([
-  "node_modules", ".git", "dist", "target", "build", "coverage",
-  ".venv", "venv", "__pycache__", ".tox", ".mvn", "out",
-]);
+/** 遍历测试文件时跳过的目录：公共基线之外再加 Maven 缓存与构建输出 */
+const SKIP_DIRS = skipDirs([".mvn", "out"]);
 
 /**
  * 扫一组测试目录，返回违规断言（带仓库相对路径）。
@@ -304,12 +301,8 @@ export function runTestGuard({ root, groups, baselineFile, updateBaseline = fals
     return { ok: true, backlog: violations.length, fresh: [] };
   }
 
-  let baseline = { counts: {} };
-  try {
-    baseline = JSON.parse(readFileSync(baselineFile, "utf8"));
-  } catch {
-    baseline = { counts: {} };
-  }
+  // 基线不存在按空台账处理；格式损坏直接报错，不能悄悄当成「没有存量」。
+  const baseline = readJsonFile(baselineFile) ?? { counts: {} };
 
   const seen = {};
   const fresh = [];

@@ -5,7 +5,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { rel, walkFiles } from './common.mjs';
+import { BASE_SKIP_DIRS, rel, walkFiles } from './common.mjs';
 import { codeView, commentFree, lineAt, matchBrace, matchParen } from './source-lexer.mjs';
 
 /** 候选分档与输出顺序，越靠前越该删 */
@@ -16,12 +16,6 @@ export const LEVELS = [
   { kind: 'mount', label: '组件渲染测试', note: '规则不写组件渲染；能改成纯函数测试就改，改不了再删' },
   { kind: 'weak', label: '弱断言', note: '只断言非空或真假，删前确认有没有别处覆盖同一分支' },
 ];
-
-/** 永远不进的目录：依赖、构建产物、覆盖率、虚拟环境 */
-const DEFAULT_SKIP_DIRS = new Set([
-  'node_modules', '.git', 'dist', 'target', 'build', 'coverage',
-  '.venv', 'venv', '__pycache__', '.tox',
-]);
 
 /** 中文字符 */
 const CJK = /[\u4e00-\u9fa5]/;
@@ -411,7 +405,7 @@ function scanPython(root, group, skipDirs) {
 }
 
 /** 全部可删候选，按分档顺序、再按文件与行号排 */
-export function collectCandidates({ root, groups, skipDirs = DEFAULT_SKIP_DIRS }) {
+export function collectCandidates({ root, groups, skipDirs = BASE_SKIP_DIRS }) {
   const order = new Map(LEVELS.map((level, index) => [level.kind, index]));
   const all = [];
   for (const group of groups) {

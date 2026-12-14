@@ -8,7 +8,7 @@
 ![Node.js](https://img.shields.io/badge/Node.js-22%2B-339933?style=flat-square&logo=node.js&logoColor=white)
 ![JavaScript](https://img.shields.io/badge/JavaScript-ESM-F7DF1E?style=flat-square&logo=javascript&logoColor=black)
 ![Cordis](https://img.shields.io/badge/Cordis-plugin-FF6B6B?style=flat-square)
-![tests](https://img.shields.io/badge/tests-179-brightgreen?style=flat-square)
+![tests](https://img.shields.io/badge/tests-185-brightgreen?style=flat-square)
 ![license](https://img.shields.io/badge/license-MIT-brightgreen?style=flat-square)
 
 一个 DeepSeek Harness（DSH）插件。它把「挑几个 Git 仓库 → 收集你本人的提交 → 按提示词组织日报 → 发到飞书机器人」做成一条定时流水线。你只定发送时间；插件提前把草稿生成好给你看、允许直接改全文，到点自动发出去。
@@ -88,7 +88,7 @@ dsh plugin --profile <你的profile> add link:$PWD/dsh-feishu-daily-report
 ```
 index.js              Host 装配入口：按需技能注册、定时器生命周期、路由注册
 client.js             Web 单文件构建产物：保留宿主 ModuleLoader 加载方式
-utils/                按职责分组的公共工具：JSON、文件、HTTP、日期、CLI、进程、数组、DOM 等
+utils/                按职责分组的公共工具：JSON、文件、文件锁、HTTP、日期、CLI、进程、数组、DOM 等
 src/schedule.js       调度配置的唯一口径：默认值、time→deadline 迁移、业务日期与时区
 src/config.js         配置读取、首次生成、更新与字段校验
 src/state.js          Host 与发送脚本共用的状态读写、跨进程锁、已发标记
@@ -100,9 +100,9 @@ src/scheduler.js      两阶段定时器：询问、兜底、重排与释放
 src/routes.js         设置页 API 及统一错误边界
 src/collect.js        Git 提交解析与跨仓库取数
 src/feishu.js         卡片组装、Webhook 投递与回执校验
-src/client/           Web 源码：装配、页面、组件、请求、hooks、模型、样式
+src/client/           Web 源码：装配、页面、组件、请求、模型、样式
 scripts/collect.mjs   取数 CLI：参数、结果输出与私有目录快照
-scripts/send.mjs      发送 CLI：输入、同日幂等/文件锁、调用卡片投递
+scripts/send.mjs      发送 CLI：输入、同日幂等、调用卡片投递（互斥在 utils/lock.js）
 src/skill.js          可选技能提供者：仓库里没有 SKILL.md 时不注册
 test/                 工具、业务、客户端与 Host 回归；Webhook 用本地回环 mock
 ```
@@ -122,10 +122,11 @@ test/                 工具、业务、客户端与 Host 回归；Webhook 用�
 - `utils/time.js`：时钟解析、时区校验、业务日期校验、按指定时区换算绝对时刻；发送时刻的默认值与草稿提前量属于业务，留在 `src/schedule.js` 与调度器里。
 - `utils/array.js`：列表切换与去重、从多个候选里取首个通过校验的值；业务字段名单与业务默认值留在调用方。
 - `utils/http.js`：JSON 传输、超时与取消组合、通用响应断言；各接口的字段契约和超时文案留在 API 层。
-- `utils/react.js`：宿主注入 React 的动作互斥与自动高度 hooks，不打包 React；`src/client/hooks.js` 仅保留兼容转发。
+- `utils/react.js`：宿主注入 React 的动作互斥与自动高度 hooks，不打包 React；页面直接引用它，不再保留转发层。
+- `utils/lock.js`：跨进程互斥的全部协议（带内容抢锁、租约、接管、令牌核对、提交前守卫），文件读写只管落盘。
 - 草稿与预览共用 `ReportTextEditor` 布局，发送、重读、存草稿等动作仍由各自组件和页面决定。
 
-构建测试会检查工具层不反向依赖业务层、浏览器不引入 Node 工具或 React 包，以及旧引用路径与公共实现完全一致。本次整理发现但暂不修改的问题记录在 [ISSUES.md](ISSUES.md)。
+构建测试会检查工具层不反向依赖业务层、浏览器不引入 Node 工具或 React 包，以及入库 `client.js` 与模块化源码、`package.json` 版本号完全一致。
 
 ## 开发与测试
 
@@ -135,9 +136,9 @@ npm run build
 npm test
 ```
 
-改 Web 页面或浏览器公共工具后，编辑 `src/client/` 或对应 `utils/`，再运行 `npm run build` 更新 `client.js`，不要直接修改构建产物。esbuild 只作为开发依赖；运行时仍使用宿主提供的 React，不引入新的运行时依赖。
+改 Web 页面或浏览器公共工具后，编辑 `src/client/` 或对应 `utils/`，再运行 `npm run build` 更新 `client.js`，不要直接修改构建产物；构建号只在 `package.json` 维护，打包脚本负责注入。esbuild 只作为开发依赖；运行时仍使用宿主提供的 React，不引入新的运行时依赖。
 
-179 项回归（含参数化子测试）覆盖 Host 七条路由、配置与错误边界、JSON null/非 JSON/假值请求体、完整状态回填、并发发送文件锁及定时器重排和销毁。客户端使用真实 React/ReactDOM（StrictMode）、React Testing Library、user-event 与 jsdom，覆盖互斥操作、迟到响应、卸载、未保存编辑保护及清空预览。完整业务测试贯穿「保存 → 预览 → 编辑存草稿 → 编辑发送 → 状态刷新 → 已发后测试连接」，使用实际 Host 路由、真实发送子进程和本地回环 Webhook；会话模型仅用确定性测试替身，不依赖生产 Webhook 或本机真实 `config.json`。测试同时检查 `client.js` 与模块化源码构建结果完全一致。
+185 项回归（含参数化子测试）覆盖 Host 七条路由、配置与错误边界、JSON null/非 JSON/假值请求体、完整状态回填、并发发送文件锁及定时器重排和销毁。客户端使用真实 React/ReactDOM（StrictMode）、React Testing Library、user-event 与 jsdom，覆盖互斥操作、迟到响应、卸载、未保存编辑保护及清空预览。完整业务测试贯穿「保存 → 预览 → 编辑存草稿 → 编辑发送 → 状态刷新 → 已发后测试连接」，使用实际 Host 路由、真实发送子进程和本地回环 Webhook；会话模型仅用确定性测试替身，不依赖生产 Webhook 或本机真实 `config.json`。测试同时检查 `client.js` 与模块化源码构建结果完全一致。
 
 测试开发环境要求 Node.js 22.13+（jsdom 29 的兼容范围）；插件运行时仍支持 Node.js 22+，不增加生产依赖。
 
@@ -147,7 +148,7 @@ npm test
 - 业务日期只有一个口径：配置时区决定日报归属哪天、几点到点、取数区间到哪。草稿与预览的写入必须带业务日期，跨日的内容发不出去；日期未知时页面照常可用，只禁用草稿与预览的写入动作。
 - 调度配置只有一个口径：`src/schedule.js` 负责默认值与 `time`→`deadline` 迁移，读路径遇坏字段回退、写路径遇坏字段拒绝落盘。
 - 配置先校验后落盘：任何字段不合法时，`config.json` 与提示词文件都保持原样。
-- 状态与配置都是原子写（临时文件 + 刷盘 + 改名），状态读—合并—写在跨进程锁内完成；锁只删自己那把，持锁进程崩溃会被下一个进程接管；状态文件损坏或字段类型不对时读取直接失败，不会退回默认值把已发标记抹掉。
+- 状态与配置都是原子写（临时文件 + 刷盘 + 改名），状态读—合并—写在跨进程锁内完成；锁文件带持有者令牌、持锁者按时续租，进程崩溃或租约过期才被接管，接管用原地覆盖（锁路径不消失），被接管的旧持有者提交前会被守卫拦下；状态文件损坏或字段类型不对时读取直接失败，不会退回默认值把已发标记抹掉。
 - 发送脚本只发当天的日报；补发历史日期要显式加 `--force`。卡片已经投递但写入已发标记失败时，脚本如实报告「已投递未标记」，调用方不会重发。
 - 通用 action hook 只负责互斥、生命周期和反馈，页面业务 hook 区分已保存状态与本地未保存编辑。动作成功先回填回执，再刷新权威状态；刷新失败明确提示不要重复提交。
 - 所有共享状态动作串行执行，包括草稿重读与目录选择，锁覆盖刷新阶段；卸载后不再回填。

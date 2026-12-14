@@ -9,7 +9,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { addedLineNumbers } from './check-utils/diff-lines.mjs';
-import { REPO_ROOT, git, isMain, rel, stagedFiles, walkFiles } from './check-utils/common.mjs';
+import { REPO_ROOT, git, isMain, rel, skipDirs, stagedFiles, walkFiles } from './check-utils/common.mjs';
 import { codeView, commentFree, lineIndex, matchBrace, syntaxOfExt } from './check-utils/source-lexer.mjs';
 import {
   buildBaselineIndex,
@@ -458,11 +458,8 @@ function reportJson() {
 
 // ===== 单行委托函数检查：函数体只剩一条 return 调用、包装名与被委托名近名的空壳 =====
 
-/** 依赖、构建产物与虚拟环境里的代码一概不查 */
-const SKIP_PARTS = new Set([
-  'node_modules', '.git', 'dist', 'build', 'target', 'coverage', '.venv', 'venv',
-  '__pycache__', 'vendor', '.next', '.nuxt', 'out', '.husky',
-]);
+/** 依赖、构建产物与虚拟环境里的代码一概不查：公共基线之外再加 vendored 代码与前端框架缓存 */
+const SKIP_PARTS = skipDirs(['vendor', '.next', '.nuxt', 'out', '.husky']);
 
 /** 委托检查参与的源码扩展名 */
 const DELEGATE_EXTS = new Set(['.java', '.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.vue', '.py']);

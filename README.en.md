@@ -8,7 +8,7 @@
 ![Node.js](https://img.shields.io/badge/Node.js-22%2B-339933?style=flat-square&logo=node.js&logoColor=white)
 ![JavaScript](https://img.shields.io/badge/JavaScript-ESM-F7DF1E?style=flat-square&logo=javascript&logoColor=black)
 ![Cordis](https://img.shields.io/badge/Cordis-plugin-FF6B6B?style=flat-square)
-![tests](https://img.shields.io/badge/tests-179-brightgreen?style=flat-square)
+![tests](https://img.shields.io/badge/tests-185-brightgreen?style=flat-square)
 ![license](https://img.shields.io/badge/license-MIT-brightgreen?style=flat-square)
 
 A DeepSeek Harness plugin that turns selected Git repositories into a daily report sent through a Feishu custom bot. You only set the send time; the plugin collects your own commits, prepares the draft ahead of time so you can review and edit it, and sends on time.
@@ -59,7 +59,7 @@ client.js             generated single-file browser bundle for ModuleLoader
 utils/                focused JSON, file, HTTP, time, CLI, process, list and DOM helpers
 src/schedule.js       single source for schedule defaults, time→deadline migration and business date
 src/config.js         configuration persistence and editable-field validation
-src/state.js          shared Host/sender state, cross-process lock and sent-date marking
+src/state.js          shared Host/sender state and sent-date marking (mutex lives in utils/lock.js)
 src/draft.js          draft storage and readiness
 src/report.js         sessions, draft delivery, connection tests and collection
 src/preview.js        isolated report preview and stable-file waiting
@@ -67,7 +67,7 @@ src/scheduler.js      two-stage scheduling, rescheduling and disposal
 src/routes.js         settings API and error boundary
 src/collect.js        Git log parsing and multi-repository collection
 src/feishu.js         report cards, webhook delivery and receipt validation
-src/client/           entry, page, components, API, hooks, model and styles
+src/client/           entry, page, components, API, model and styles
 scripts/collect.mjs   collection CLI input/output and private-directory snapshot
 scripts/send.mjs      delivery CLI input, same-day idempotency and file lock
 src/skill.js          optional skill provider; not registered when SKILL.md is absent
@@ -76,35 +76,35 @@ test/                 utilities, modules, client and Host; localhost webhook moc
 
 ### Module boundaries
 
-Generic helpers live in focused `utils/` modules and never depend on report business modules. Browser code imports only browser-safe utilities; Node file/CLI/process helpers stay in the Host and scripts. Stateless UI components receive data and callbacks through props, while hooks share feedback and textarea sizing. The Host entry keeps its existing public exports. Issues found in this pass but left unchanged are listed in [ISSUES.md](ISSUES.md).
+Generic helpers live in focused `utils/` modules and never depend on report business modules. Browser code imports only browser-safe utilities; Node file/CLI/process helpers stay in the Host and scripts. Stateless UI components receive data and callbacks through props, while hooks share feedback and textarea sizing. The Host entry keeps its existing public exports.
 
 - `utils/error.js` extracts messages and subprocess diagnostics; business prefixes and truncation stay with callers.
 - `utils/object.js` copies allowlisted own fields, preserving null and falsy values; field lists remain in business modules.
 - `utils/time.js` parses clocks, validates timezones and business dates, and converts instants in a given zone; the send-time default and the draft lead stay in `src/schedule.js` and the scheduler.
 - `utils/array.js` toggles and deduplicates lists and picks the first candidate passing a check; business defaults stay with callers.
 - `utils/http.js` owns JSON transport, combined cancellation/timeouts and response assertions; endpoint contracts remain in the client API.
-- `utils/react.js` shares action and textarea hooks with injected Host React. `src/client/hooks.js` is only a compatibility re-export.
+- `utils/react.js` shares action and textarea hooks with injected Host React; pages import it directly, with no re-export layer.
 - Draft and preview components reuse `ReportTextEditor` layout while keeping their distinct actions.
 
-Build tests guard the utility dependency direction, browser safety, compatibility exports and generated bundle consistency.
+Build tests guard the utility dependency direction, browser safety, generated bundle consistency and the single version source in `package.json`.
 
 ## Development and tests
 
 ```sh
 npm ci
 npm run build
-npm test   # 179 checks including parameterized subtests
+npm test   # 185 checks including parameterized subtests
 ```
 
 Edit `src/client/` or its browser-safe utilities, then rebuild `client.js`; do not hand-edit the generated bundle. All testing packages are development-only; React remains provided by the Host and there are no new production dependencies. Development tests require Node.js 22.13+ for jsdom 29; plugin runtime support stays at Node.js 22+.
 
-The 179 checks use real React/ReactDOM with StrictMode, React Testing Library, user-event and jsdom rather than a hand-written React simulation. Coverage includes JSON null/non-JSON/falsy bodies, action mutexes, state hydration, stale responses, unmount cleanup, local edit preservation, editable empty previews, concurrent delivery, and timer disposal. An end-to-end local test uses actual Host routes, the sender subprocess and a localhost webhook, with only the model session replaced by a deterministic fixture. No private `config.json` or production webhook is required.
+The 185 checks use real React/ReactDOM with StrictMode, React Testing Library, user-event and jsdom rather than a hand-written React simulation. Coverage includes JSON null/non-JSON/falsy bodies, action mutexes, state hydration, stale responses, unmount cleanup, local edit preservation, editable empty previews, concurrent delivery, and timer disposal. An end-to-end local test uses actual Host routes, the sender subprocess and a localhost webhook, with only the model session replaced by a deterministic fixture. No private `config.json` or production webhook is required.
 
 ### State contract
 
 `src/status.js` supplies the shared authoritative snapshot for state reads and mutation receipts. Actions are serialized through completion of their follow-up refresh; refresh failures are distinguished from mutation failures to avoid accidental resubmission. The page refreshes on focus and every 15 seconds without overwriting unsaved edits. The server calculates `sentToday` using the configured timezone. HTTP success alone is insufficient: successful responses must be valid JSON objects with endpoint-specific fields, and sending must receive an explicit success code before recording delivery.
 
-The business date has a single source: the configured timezone decides which day a report belongs to, when it fires and which commit range is collected. Drafts and previews carry that date, so content from a previous day is never sent as today's. Schedule defaults and the `time`→`deadline` migration live in `src/schedule.js`; reads fall back on bad fields, writes reject them. Configuration is validated before anything is written, so a rejected save leaves `config.json` and the prompt file untouched. State and configuration are written atomically and state merges run inside a cross-process lock that only removes its own lock and takes over from a crashed holder; a corrupted state file or a mistyped field fails the read instead of silently resetting the sent marker. The sender only delivers the current business day; backfilling an older date requires `--force`, and a card that was delivered but could not be marked is reported as delivered-but-unmarked so callers do not resend.
+The business date has a single source: the configured timezone decides which day a report belongs to, when it fires and which commit range is collected. Drafts and previews carry that date, so content from a previous day is never sent as today's. Schedule defaults and the `time`→`deadline` migration live in `src/schedule.js`; reads fall back on bad fields, writes reject them. Configuration is validated before anything is written, so a rejected save leaves `config.json` and the prompt file untouched. State and configuration are written atomically and state merges run inside a cross-process lock whose file carries an owner token, is renewed as a lease, is taken over in place only when the holder is gone or its lease expired, and fences the previous holder out before it commits; a corrupted state file or a mistyped field fails the read instead of silently resetting the sent marker. The sender only delivers the current business day; backfilling an older date requires `--force`, and a card that was delivered but could not be marked is reported as delivered-but-unmarked so callers do not resend.
 
 ## Security
 

@@ -6,7 +6,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { REPO_ROOT, git, isMain, rel, stagedFiles, walkFiles } from './check-utils/common.mjs';
+import { REPO_ROOT, git, isMain, readJsonFile, rel, skipDirs, stagedFiles, walkFiles } from './check-utils/common.mjs';
 
 /** 单文件行数上限 */
 export const MAX_LINES = 1200;
@@ -21,11 +21,8 @@ export const BUSINESS_DIRS = [
 /** 参与检查的源码扩展名 */
 const CODE_EXTS = new Set(['.java', '.vue', '.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.py']);
 
-/** 永远不进的目录：依赖、构建产物、覆盖率、虚拟环境 */
-const SKIP_DIRS = new Set([
-  'node_modules', 'dist', 'build', 'coverage', '.git', '.vite',
-  'target', '.venv', '__pycache__', 'tests', '__tests__',
-]);
+/** 永远不进的目录：公共基线之外再加前端构建缓存与测试目录 */
+const SKIP_DIRS = skipDirs(['.vite', 'tests', '__tests__']);
 
 /** 测试文件不算业务代码 */
 const TEST_FILE = /\.(spec|test)\.[^.]+$|(Test|Tests)\.java$|^test_.*\.py$|.*_test\.py$/;
@@ -71,10 +68,8 @@ const BASELINE_PATH = path.join(REPO_ROOT, 'scripts', 'check-utils', 'file-lengt
 
 /** 读存量台账：文件不存在按空台账处理，格式损坏直接抛错 */
 export function loadLengthBaseline(file = BASELINE_PATH) {
-  if (!fs.existsSync(file)) {
-    return { version: 1, maxLines: MAX_LINES, files: {} };
-  }
-  const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const parsed = readJsonFile(file);
+  if (!parsed) return { version: 1, maxLines: MAX_LINES, files: {} };
   return { version: parsed.version || 1, maxLines: parsed.maxLines || MAX_LINES, files: parsed.files || {} };
 }
 

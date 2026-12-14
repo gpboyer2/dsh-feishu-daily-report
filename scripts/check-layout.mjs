@@ -83,6 +83,17 @@ export function isMisplacedTestFile(file) {
   return TEST_FILE.test(path.basename(file)) && !TEST_SOURCE_ROOTS.some((root) => file.startsWith(root));
 }
 
+/** 允许新增文件的位置：只在业务目录里加代码、测试与随包配置 */
+const NEW_FILE_DIRS = ['src/', 'utils/', 'scripts/', 'test/'];
+
+/** 允许新增文件的扩展名：代码、测试与随包配置 */
+const NEW_FILE_EXTS = new Set(['.js', '.mjs', '.cjs', '.ts', '.tsx', '.jsx', '.vue', '.json', '.svg', '.yml', '.yaml']);
+
+/** 新增文件是否属于业务代码、测试或随包配置；文档、台账、笔记、报告一律不算 */
+export function isBusinessAddition(file) {
+  return NEW_FILE_DIRS.some((dir) => file.startsWith(dir)) && NEW_FILE_EXTS.has(path.extname(file).toLowerCase());
+}
+
 const problems = [];
 
 /** 解析 LAYOUT.md 里以仓库名开头的那棵目录树 */
@@ -146,7 +157,7 @@ function inspectFile(file, layout, { checkDirs = true, renamedFrom = null, docsS
 
   if (!file.includes('/') && !layout.rootFiles.has(base)) {
     const hint = base.endsWith('.md')
-      ? '根级只允许 README.md、CONTRIBUTING.md 等已登记文件，其他文档放 docs/agents/。'
+      ? '根级只允许目录树里登记的文件；非业务文档不入库，业务代码放 src/、utils/、scripts/、test/。'
       : '根级只允许 LAYOUT.md 目录树里列出的文件；脚本放 scripts/。';
     problems.push(`根目录越界文件：${file}\n     → ${hint}`);
   }
@@ -262,11 +273,16 @@ function stagedRenames() {
   return out;
 }
 
-/** 暂存区模式：只审本次新增或改名的路径 */
+/** 暂存区模式：只审本次新增或改名的路径；新增文件还必须是业务代码、测试或随包配置 */
 function runStaged(layout) {
   const renames = stagedRenames();
   const files = stagedFiles('AR');
-  for (const file of files) inspectFile(file, layout, { renamedFrom: renames.get(file) || null });
+  for (const file of files) {
+    inspectFile(file, layout, { renamedFrom: renames.get(file) || null });
+    if (!isBusinessAddition(file)) {
+      problems.push(`非业务文件禁止新增：${file}\n     → 只允许在 ${NEW_FILE_DIRS.join('、')} 下新增代码、测试与随包配置；台账、清单、笔记、报告要用户当次明确要求。`);
+    }
+  }
   return files.length;
 }
 
