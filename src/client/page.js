@@ -130,7 +130,7 @@ export function createComponents(React, options = {}) {
           h(Button, { disabled: Boolean(busy), onClick: () => run('state-load', () => refresh(), '状态已重新读取', '正在读取状态…') }, '重新读取状态')
         ),
         (data.draftReady || draftText) ? h(DraftEditor, {
-          text: draftText, disabled: blocked, sent: data.sentToday, onChange: editDraft, onReload: reloadDraft,
+          text: draftText, disabled: blocked, sent: data.sentToday, ready: Boolean(draftDate), onChange: editDraft, onReload: reloadDraft,
           onSend: () => mutate('draft-send', '/draft/send', { text: draftText, date: draftDate }, sendMessage('草稿已发送')),
         }) : null,
         (error || status || notice || !loaded) ? h('div', {
@@ -138,7 +138,7 @@ export function createComponents(React, options = {}) {
           style: { color: error || /失败|作废/.test(status + notice) ? '#d92d20' : 'var(--dsw-alias-state-success-primary,#17803d)' },
         }, error || [status, notice].filter(Boolean).join('；') || '正在读取配置…') : null,
         preview !== null ? h(PreviewPanel, {
-          text: preview, onChange: setPreview, onSend: sendPreview, onSave: savePreviewAsDraft, disabled: blocked, sent: data.sentToday,
+          text: preview, onChange: setPreview, onSend: sendPreview, onSave: savePreviewAsDraft, disabled: blocked, sent: data.sentToday, ready: Boolean(previewDate),
         }) : null
       )
     )

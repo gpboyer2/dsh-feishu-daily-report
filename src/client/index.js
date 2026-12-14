@@ -3,7 +3,8 @@ import { createComponents } from './page.js'
 import { CSS } from './styles.js'
 
 const PLUGIN_ID = 'dsh-feishu-daily-report'
-const BUILD = '0.1.0'
+// 构建号由 scripts/build-client.mjs 从 package.json 注入；源码未经打包直接加载时显示 dev。
+const BUILD = typeof __PLUGIN_VERSION__ === 'string' ? __PLUGIN_VERSION__ : 'dev'
 
 if (typeof globalThis !== 'undefined') {
   globalThis.__FEISHU_DAILY_REPORT_INTERNALS__ = { createComponents, BUILD }

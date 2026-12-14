@@ -84,17 +84,17 @@ export function createFields(React) {
     )
   }
 
-  function DraftEditor({ text, onChange, onSend, onReload, disabled, sent }) {
+  function DraftEditor({ text, onChange, onSend, onReload, disabled, sent, ready }) {
     return h(ReportTextEditor, { label: '待确认草稿', hint: '可直接改，改完点发送', text, onChange, disabled },
-      h(Button, { primary: true, disabled: disabled || sent || !text.trim(), onClick: onSend }, '发送这份草稿'),
+      h(Button, { primary: true, disabled: disabled || sent || !ready || !text.trim(), onClick: onSend }, '发送这份草稿'),
       h(Button, { disabled, onClick: onReload }, '重新读取')
     )
   }
 
-  function PreviewPanel({ text, onChange, onSend, onSave, disabled, sent }) {
+  function PreviewPanel({ text, onChange, onSend, onSave, disabled, sent, ready }) {
     return h(ReportTextEditor, { label: '日报预览', hint: '不满意可以直接改，改完点发送；不改就是这份发出去', text, onChange, disabled },
-      h(Button, { primary: true, disabled: disabled || sent || !text.trim(), onClick: onSend }, '发送这份预览'),
-      h(Button, { disabled: disabled || !text.trim(), onClick: onSave }, '存为待确认草稿')
+      h(Button, { primary: true, disabled: disabled || sent || !ready || !text.trim(), onClick: onSend }, '发送这份预览'),
+      h(Button, { disabled: disabled || !ready || !text.trim(), onClick: onSave }, '存为待确认草稿')
     )
   }
 

@@ -41,7 +41,7 @@
   }
 
   // utils/http.js
-  async function fetchJson(url, options = {}) {
+  async function requestText(url, options = {}) {
     const { timeoutMs, ...requestOptions } = options;
     const init = { ...requestOptions, method: options.method || "GET", headers: new Headers(options.headers) };
     if (timeoutMs !== void 0) {
@@ -51,13 +51,16 @@
     if (options.body !== void 0) {
       const body = JSON.stringify(options.body);
       if (body === void 0) throw new Error("请求体不能序列化为 JSON");
-      init.headers.set("content-type", "application/json");
+      if (!init.headers.has("content-type")) init.headers.set("content-type", "application/json");
       init.body = body;
     } else {
       delete init.body;
     }
     const response = await fetch(url, init);
-    const text = await response.text();
+    return { response, text: await response.text() };
+  }
+  async function fetchJson(url, options = {}) {
+    const { response, text } = await requestText(url, options);
     if (!response.ok) {
       const data = parseJsonResponse(text);
       const message = isJsonObject(data) && typeof data.error === "string" && data.error.trim();
@@ -521,20 +524,20 @@
         h("div", { className: "fdr-actions" }, children)
       );
     }
-    function DraftEditor({ text, onChange, onSend, onReload, disabled, sent }) {
+    function DraftEditor({ text, onChange, onSend, onReload, disabled, sent, ready }) {
       return h(
         ReportTextEditor,
         { label: "待确认草稿", hint: "可直接改，改完点发送", text, onChange, disabled },
-        h(Button, { primary: true, disabled: disabled || sent || !text.trim(), onClick: onSend }, "发送这份草稿"),
+        h(Button, { primary: true, disabled: disabled || sent || !ready || !text.trim(), onClick: onSend }, "发送这份草稿"),
         h(Button, { disabled, onClick: onReload }, "重新读取")
       );
     }
-    function PreviewPanel({ text, onChange, onSend, onSave, disabled, sent }) {
+    function PreviewPanel({ text, onChange, onSend, onSave, disabled, sent, ready }) {
       return h(
         ReportTextEditor,
         { label: "日报预览", hint: "不满意可以直接改，改完点发送；不改就是这份发出去", text, onChange, disabled },
-        h(Button, { primary: true, disabled: disabled || sent || !text.trim(), onClick: onSend }, "发送这份预览"),
-        h(Button, { disabled: disabled || !text.trim(), onClick: onSave }, "存为待确认草稿")
+        h(Button, { primary: true, disabled: disabled || sent || !ready || !text.trim(), onClick: onSend }, "发送这份预览"),
+        h(Button, { disabled: disabled || !ready || !text.trim(), onClick: onSave }, "存为待确认草稿")
       );
     }
     return { Field, Button, RepositoryFields, ScheduleFields, DraftEditor, PreviewPanel };
@@ -691,6 +694,7 @@
             text: draftText,
             disabled: blocked,
             sent: data.sentToday,
+            ready: Boolean(draftDate),
             onChange: editDraft,
             onReload: reloadDraft,
             onSend: () => mutate("draft-send", "/draft/send", { text: draftText, date: draftDate }, sendMessage("草稿已发送"))
@@ -706,7 +710,8 @@
             onSend: sendPreview,
             onSave: savePreviewAsDraft,
             disabled: blocked,
-            sent: data.sentToday
+            sent: data.sentToday,
+            ready: Boolean(previewDate)
           }) : null
         )
       );
@@ -762,7 +767,7 @@
 
   // src/client/index.js
   var PLUGIN_ID = "dsh-feishu-daily-report";
-  var BUILD = "0.1.0";
+  var BUILD = true ? "0.1.0" : "dev";
   if (typeof globalThis !== "undefined") {
     globalThis.__FEISHU_DAILY_REPORT_INTERNALS__ = { createComponents, BUILD };
   }

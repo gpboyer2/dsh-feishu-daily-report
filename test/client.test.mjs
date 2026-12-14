@@ -3,10 +3,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
-import * as legacyHooks from '../src/client/hooks.js'
-import * as sharedHooks from '../utils/react.js'
-import { assertField } from '../src/client/model.js'
-import { assertResponseField } from '../utils/http.js'
+import { buildClient, pluginVersion } from '../scripts/build-client.mjs'
 
 let loaderModule = null
 globalThis.window = {
@@ -31,19 +28,12 @@ test('工具层不依赖业务层或 React 包，所有公共模块按职责独�
   }
 })
 
-test('旧 hooks 和响应断言路径只是兼容转发，不保留重复实现', () => {
-  assert.equal(legacyHooks.createUseAction, sharedHooks.createUseAction)
-  assert.equal(legacyHooks.createUseAutoSizeTextarea, sharedHooks.createUseAutoSizeTextarea)
-  assert.equal(assertField, assertResponseField)
+test('构建号只有一个来源：打包时从 package.json 注入', () => {
+  assert.equal(globalThis.__FEISHU_DAILY_REPORT_INTERNALS__.BUILD, pluginVersion())
 })
 
 test('checked-in client bundle matches modular sources', async () => {
-  const root = fileURLToPath(new URL('../', import.meta.url))
-  const result = await build({
-    absWorkingDir: root, entryPoints: ['src/client/index.js'], bundle: true,
-    format: 'iife', platform: 'browser', target: 'es2020', charset: 'utf8',
-    outfile: 'client.js', write: false, metafile: true,
-  })
+  const result = await buildClient({ write: false })
   assert.ok(Object.hasOwn(result.metafile.inputs, 'utils/react.js'))
   for (const input of Object.keys(result.metafile.inputs)) {
     assert.doesNotMatch(input, /(?:node_modules\/|utils\/(?:file|cli|process)\.js)/, '浏览器不能引入 Node 工具或打包宿主 React')

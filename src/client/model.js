@@ -4,8 +4,6 @@ import { normalizeSchedule, SCHEDULE_MODES } from '../schedule.js'
 import { pickOwn } from '../../utils/object.js'
 import { assertResponseField as assertField } from '../../utils/http.js'
 
-export { assertField }
-
 export function initialData() {
   return {
     date: null,
