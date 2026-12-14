@@ -15,3 +15,6 @@
 | `src/client/index.js:6`、`package.json:3` | 构建号 `BUILD` 与包版本两处维护，当前一致但升级易漏。 | 需要定版本来源与打包注入方式，本轮不动。 |
 | `src/feishu.js:16` 与 `utils/http.js:4` | 卡片投递自带 fetch/超时/错误解析，与 `fetchJson` 传输层重叠。 | 飞书回执的 `code`/`StatusCode` 契约特殊，属有意分离，不机械合并。 |
 | `scripts/check-test-count.mjs:35`、`scripts/check-utils/common.mjs:14`、`scripts/check-file-length.mjs:25` | 三份近似的 `SKIP_DIRS` 清单，各自多几个专项目录。 | 有口径漂移风险，但改动会牵动多个门禁，单独处理。 |
+| `utils/time.js:56` `zonedTimestamp` | 夏令时判据只核对时分、不核对年月日；整日被跳过的时区里，不存在的日期会静默落到相邻一天。实测 `zonedTimestamp('2011-12-30','17:30','Pacific/Apia')` 返回 2011-12-31 17:30 而不报错。 | 当前业务时区无此情形，但要支持任意时区需补日期核对；牵涉工具语义与回归，单独处理。 |
+| `src/collect.js:43` | 注释称「rebase 或 amend 过的旧提交不会混进当天日报」，但 `--since` 与 `%cd` 都按提交时间，rebase/amend 会把提交时间改成当天，旧工作反而会进入当天日报；注释与行为口径不符。 | 先确认产品口径：按提交时间还是作者时间归属日报，再决定改注释还是改取数。 |
+| 推送流程 | 三批提交直接推到 main 时，远端提示 `Bypassed rule violations`：PR 要求与 `PR Guard / pr-guard` 状态检查被绕过，CI 守卫没跑。 | 属流程隐患，需确认是否要求走 PR；本轮只记录。 |
