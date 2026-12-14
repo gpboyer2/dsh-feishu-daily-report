@@ -1,26 +1,21 @@
 import { isJsonObject } from '../../utils/json.js'
-import { parseTime, validateTimezone } from '../../utils/time.js'
+import { isBusinessDate, parseTime, validateTimezone } from '../../utils/time.js'
+import { normalizeSchedule, SCHEDULE_MODES } from '../schedule.js'
 import { pickOwn } from '../../utils/object.js'
 import { assertResponseField as assertField } from '../../utils/http.js'
 
 export { assertField }
 
-export const DEFAULT_REPOS = [
-  '/Users/peng/Desktop/Project/software-factory',
-  '/Users/peng/Desktop/Project/software-factory-simba',
-  '/Users/peng/Desktop/Project/software-factory_classification-management',
-  '/Users/peng/Desktop/Project/software-factory_efficiency-UnitTestWeaver',
-]
-
 export function initialData() {
   return {
-    webhook: '', webhookSet: false, webhookMasked: '', prompt: '', repositories: [], authors: [],
-    schedule: { enabled: false, mode: 'daily', deadline: '17:00', timezone: 'Asia/Shanghai' },
+    date: null,
+    webhook: '', webhookSet: false, webhookMasked: '', prompt: '', repositories: [], authors: [], defaultRepositories: [],
+    schedule: normalizeSchedule({}), savedTimezone: normalizeSchedule({}).timezone,
     nextRunAt: null, deadlineAt: null, draftReady: false, sentDate: null, sentToday: false,
   }
 }
 
-const RUNTIME_FIELDS = ['webhookSet', 'webhookMasked', 'nextRunAt', 'deadlineAt', 'draftReady', 'sentDate', 'sentToday', 'lastRunAt', 'lastResult']
+const RUNTIME_FIELDS = ['date', 'webhookSet', 'webhookMasked', 'nextRunAt', 'deadlineAt', 'draftReady', 'sentDate', 'sentToday', 'lastRunAt', 'lastResult', 'defaultRepositories', 'savedTimezone']
 
 /** 刷新不得覆盖正在编辑的配置；缺失字段不回填，null 则必须回填。 */
 export function runtimePatch(result) {
@@ -37,6 +32,12 @@ export function validateRuntime(result) {
   for (const key of ['webhookMasked', 'sentDate', 'lastResult']) {
     if (Object.hasOwn(result, key)) assertField(typeof result[key] === 'string' || (key !== 'webhookMasked' && result[key] === null), key)
   }
+  // 日期未知（老服务端或回执未带）不算格式错误：页面照常可用，只禁用草稿与预览的写入动作。
+  if (Object.hasOwn(result, 'date')) assertField(result.date === null || isBusinessDate(result.date), 'date')
+  if (Object.hasOwn(result, 'defaultRepositories')) {
+    assertField(Array.isArray(result.defaultRepositories) && result.defaultRepositories.every((item) => typeof item === 'string'), 'defaultRepositories')
+  }
+  if (Object.hasOwn(result, 'savedTimezone')) assertField(typeof result.savedTimezone === 'string', 'savedTimezone')
   return result
 }
 
@@ -51,7 +52,7 @@ export function stateData(result) {
   const schedule = result.schedule
   assertField(isJsonObject(schedule), 'schedule')
   assertField(typeof schedule.enabled === 'boolean', 'schedule.enabled')
-  assertField(['daily', 'once'].includes(schedule.mode), 'schedule.mode')
+  assertField(SCHEDULE_MODES.includes(schedule.mode), 'schedule.mode')
   for (const key of ['time', 'deadline', 'timezone']) {
     if (Object.hasOwn(schedule, key)) assertField(typeof schedule[key] === 'string', `schedule.${key}`)
   }
@@ -68,7 +69,7 @@ export function stateData(result) {
   return {
     ...defaults, ...runtimePatch(result), prompt: result.prompt,
     repositories: result.repositories, authors: result.authors,
-    schedule: { ...defaults.schedule, ...schedule },
+    schedule: normalizeSchedule(schedule),
   }
 }
 

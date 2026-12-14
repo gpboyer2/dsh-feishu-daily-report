@@ -6,6 +6,17 @@
   function mergeUnique(items, extra) {
     return [.../* @__PURE__ */ new Set([...items, ...extra])];
   }
+  function firstValid(values, check, fallback) {
+    for (const value of values) {
+      if (value === void 0 || value === null) continue;
+      try {
+        check(value);
+        return value;
+      } catch {
+      }
+    }
+    return fallback;
+  }
 
   // utils/json.js
   function isJsonObject(value) {
@@ -59,6 +70,7 @@
   }
 
   // utils/time.js
+  var DEFAULT_TIMEZONE = "Asia/Shanghai";
   function parseTime(hhmm) {
     const match = /^(\d{1,2}):(\d{2})$/.exec(String(hhmm || "").trim());
     if (!match || Number(match[1]) > 23 || Number(match[2]) > 59) throw new Error("时间格式应为 HH:mm（00:00–23:59）");
@@ -67,9 +79,15 @@
   function validateTimezone(timeZone) {
     new Intl.DateTimeFormat("en", { timeZone }).format();
   }
-  function formatTime(ms) {
+  function isBusinessDate(value) {
+    if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+    const parsed = /* @__PURE__ */ new Date(`${value}T00:00:00Z`);
+    return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+  }
+  function formatTime(ms, timeZone) {
     if (ms == null) return "未安排";
     return new Date(ms).toLocaleString("zh-CN", {
+      ...timeZone ? { timeZone } : {},
       hour12: false,
       month: "2-digit",
       day: "2-digit",
@@ -78,27 +96,42 @@
     });
   }
 
+  // src/schedule.js
+  var SCHEDULE_MODES = ["daily", "once"];
+  var DEFAULT_DEADLINE = "17:30";
+  var isBoolean = (value) => {
+    if (typeof value !== "boolean") throw new Error("需要布尔值");
+  };
+  function normalizeSchedule(raw) {
+    const source = isJsonObject(raw) ? raw : {};
+    return {
+      enabled: firstValid([source.enabled], isBoolean, false),
+      mode: firstValid([source.mode], (value) => {
+        if (!SCHEDULE_MODES.includes(value)) throw new Error("未知模式");
+      }, "daily"),
+      deadline: firstValid([source.deadline, source.time], parseTime, DEFAULT_DEADLINE),
+      timezone: firstValid([source.timezone], validateTimezone, DEFAULT_TIMEZONE)
+    };
+  }
+
   // utils/object.js
   function pickOwn(source, keys) {
     return Object.fromEntries(keys.filter((key) => Object.hasOwn(source, key)).map((key) => [key, source[key]]));
   }
 
   // src/client/model.js
-  var DEFAULT_REPOS = [
-    "/Users/peng/Desktop/Project/software-factory",
-    "/Users/peng/Desktop/Project/software-factory-simba",
-    "/Users/peng/Desktop/Project/software-factory_classification-management",
-    "/Users/peng/Desktop/Project/software-factory_efficiency-UnitTestWeaver"
-  ];
   function initialData() {
     return {
+      date: null,
       webhook: "",
       webhookSet: false,
       webhookMasked: "",
       prompt: "",
       repositories: [],
       authors: [],
-      schedule: { enabled: false, mode: "daily", deadline: "17:00", timezone: "Asia/Shanghai" },
+      defaultRepositories: [],
+      schedule: normalizeSchedule({}),
+      savedTimezone: normalizeSchedule({}).timezone,
       nextRunAt: null,
       deadlineAt: null,
       draftReady: false,
@@ -106,7 +139,7 @@
       sentToday: false
     };
   }
-  var RUNTIME_FIELDS = ["webhookSet", "webhookMasked", "nextRunAt", "deadlineAt", "draftReady", "sentDate", "sentToday", "lastRunAt", "lastResult"];
+  var RUNTIME_FIELDS = ["date", "webhookSet", "webhookMasked", "nextRunAt", "deadlineAt", "draftReady", "sentDate", "sentToday", "lastRunAt", "lastResult", "defaultRepositories", "savedTimezone"];
   function runtimePatch(result) {
     return pickOwn(result, RUNTIME_FIELDS);
   }
@@ -120,6 +153,11 @@
     for (const key of ["webhookMasked", "sentDate", "lastResult"]) {
       if (Object.hasOwn(result, key)) assertResponseField(typeof result[key] === "string" || key !== "webhookMasked" && result[key] === null, key);
     }
+    if (Object.hasOwn(result, "date")) assertResponseField(result.date === null || isBusinessDate(result.date), "date");
+    if (Object.hasOwn(result, "defaultRepositories")) {
+      assertResponseField(Array.isArray(result.defaultRepositories) && result.defaultRepositories.every((item) => typeof item === "string"), "defaultRepositories");
+    }
+    if (Object.hasOwn(result, "savedTimezone")) assertResponseField(typeof result.savedTimezone === "string", "savedTimezone");
     return result;
   }
   function stateData(result) {
@@ -133,7 +171,7 @@
     const schedule = result.schedule;
     assertResponseField(isJsonObject(schedule), "schedule");
     assertResponseField(typeof schedule.enabled === "boolean", "schedule.enabled");
-    assertResponseField(["daily", "once"].includes(schedule.mode), "schedule.mode");
+    assertResponseField(SCHEDULE_MODES.includes(schedule.mode), "schedule.mode");
     for (const key of ["time", "deadline", "timezone"]) {
       if (Object.hasOwn(schedule, key)) assertResponseField(typeof schedule[key] === "string", `schedule.${key}`);
     }
@@ -160,7 +198,7 @@
       prompt: result.prompt,
       repositories: result.repositories,
       authors: result.authors,
-      schedule: { ...defaults.schedule, ...schedule }
+      schedule: normalizeSchedule(schedule)
     };
   }
   function configBody(data) {
@@ -184,6 +222,7 @@
     const method = options.method || "GET";
     if (path === "/preview" || path === "/draft" && method === "GET") {
       assertResponseField(typeof result.text === "string", `${path}.text`);
+      assertResponseField(isBusinessDate(result.date), `${path}.date`);
       if (path === "/draft") assertResponseField(typeof result.ready === "boolean", "draft.ready");
     }
     if (path === "/config") {
@@ -273,17 +312,24 @@
     return function useReportState(busy) {
       const [data, setData] = React.useState(initialData);
       const [draftText, setDraftText] = React.useState("");
+      const [draftDate, setDraftDateState] = React.useState(null);
       const [loaded, setLoaded] = React.useState(false);
       const [error, setError] = React.useState("");
+      const [notice, setNotice] = React.useState("");
       const mounted = React.useRef(false);
       const initialized = React.useRef(false);
       const requestId = React.useRef(0);
       const configDirty = React.useRef(false);
       const draftDirty = React.useRef(false);
       const draftRevision = React.useRef(0);
+      const draftDateRef = React.useRef(null);
+      function setDraftDate(value) {
+        draftDateRef.current = value;
+        setDraftDateState(value);
+      }
       const refresh = React.useCallback(async ({ draft = false, signal } = {}) => {
         const id = ++requestId.current;
-        const revision = draftRevision.current;
+        let revision = draftRevision.current;
         const current = () => mounted.current && requestId.current === id;
         const result = await api("/state", { signal }).catch((failure) => {
           if (!current() || signal?.aborted) return null;
@@ -295,7 +341,16 @@
         setData((prev) => hydrate ? { ...result, webhook: prev.webhook } : { ...prev, ...runtimePatch(result) });
         setLoaded(true);
         setError("");
-        if (draft || result.draftReady && !draftDirty.current) {
+        const stale = draftDateRef.current !== null && result.date !== draftDateRef.current;
+        if (stale) {
+          if (draftDirty.current) setNotice(`日期已变为 ${result.date}，之前未发送的草稿编辑已作废`);
+          draftDirty.current = false;
+          ++draftRevision.current;
+          revision = draftRevision.current;
+          setDraftText("");
+          setDraftDate(null);
+        }
+        if (draft || stale || result.draftReady && !draftDirty.current) {
           const content = await api("/draft", { signal }).catch((failure) => {
             if (!current() || signal?.aborted) return null;
             throw failure;
@@ -303,9 +358,11 @@
           if (!content || !current() || revision !== draftRevision.current) return;
           setDraftText(content.text);
           draftDirty.current = false;
+          setDraftDate(content.date);
           setData((prev) => ({ ...prev, draftReady: content.ready }));
         } else if (!draftDirty.current) {
           setDraftText("");
+          setDraftDate(result.date ?? null);
         }
       }, []);
       React.useEffect(() => {
@@ -341,6 +398,7 @@
       function editDraft(text) {
         draftDirty.current = true;
         ++draftRevision.current;
+        setNotice("");
         setDraftText(text);
       }
       function applyRuntime(result) {
@@ -353,13 +411,14 @@
         configDirty.current = false;
         setData((prev) => ({ ...prev, webhook: "" }));
       }
-      return { data, patch, draftText, editDraft, loaded, error, refresh, applyRuntime, saved };
+      return { data, patch, draftText, draftDate, editDraft, loaded, error, notice, refresh, applyRuntime, saved };
     };
   }
 
   // src/client/components.js
   var HOURS = Array.from({ length: 24 }, (_, index) => String(index).padStart(2, "0"));
   var MINUTES = Array.from({ length: 60 }, (_, index) => String(index).padStart(2, "0"));
+  var MODE_LABELS = { daily: "每天", once: "指定一次" };
   function createFields(React) {
     const h = React.createElement;
     function Field(props) {
@@ -378,12 +437,12 @@
         onClick: props.onClick
       }, props.children);
     }
-    function RepositoryFields({ repositories, onToggle, onPick, picking, disabled }) {
+    function RepositoryFields({ repositories, candidates, onToggle, onPick, picking, disabled }) {
       return h(
         React.Fragment,
         null,
         h("div", { className: "fdr-label" }, "日报来源", h("span", { className: "fdr-hint" }, "只统计你本人的提交")),
-        h("div", { className: "fdr-repos" }, mergeUnique(DEFAULT_REPOS, repositories).map((repo) => {
+        h("div", { className: "fdr-repos" }, mergeUnique(candidates, repositories).map((repo) => {
           const on = repositories.includes(repo);
           return h(
             "label",
@@ -401,12 +460,12 @@
     }
     function ScheduleFields({ data, onChange, disabled }) {
       const schedule = data.schedule;
-      const current = String(schedule.deadline || schedule.time || "17:30");
+      const current = String(schedule.deadline || DEFAULT_DEADLINE);
       let clock;
       try {
         clock = parseTime(current);
       } catch {
-        clock = { hour: 17, minute: 30 };
+        clock = parseTime(DEFAULT_DEADLINE);
       }
       const hour = String(clock.hour).padStart(2, "0");
       const minute = String(clock.minute).padStart(2, "0");
@@ -427,8 +486,7 @@
         h(
           "select",
           { className: "fdr-select", value: schedule.mode, disabled, "aria-label": "定时模式", onChange: (event) => onChange({ mode: event.target.value }) },
-          h("option", { value: "daily" }, "每天"),
-          h("option", { value: "once" }, "指定一次")
+          SCHEDULE_MODES.map((value) => h("option", { key: value, value }, MODE_LABELS[value] || value))
         ),
         // 浏览器原生时间框按系统区域显示，12 小时制下 17:00 会看成凌晨 5 点；改用 24 小时制下拉。
         h("select", {
@@ -450,7 +508,7 @@
         h(
           "span",
           { className: "fdr-next" },
-          "下次发送 " + formatTime(data.deadlineAt) + (data.sentToday ? " · 今日已发" : data.draftReady ? " · 草稿已就绪" : "")
+          "下次发送 " + formatTime(data.deadlineAt, data.savedTimezone) + (data.sentToday ? " · 今日已发" : data.draftReady ? " · 草稿已就绪" : "")
         )
       );
     }
@@ -492,12 +550,27 @@
     const useReportState = createUseReportState(React);
     function Page() {
       const [preview, setPreview] = React.useState(null);
+      const [previewDate, setPreviewDate] = React.useState(null);
       const { busy, status, setStatus, run } = useAction();
-      const { data, patch, draftText, editDraft, loaded, error, refresh, applyRuntime, saved } = useReportState(busy);
+      const { data, patch, draftText, draftDate, editDraft, loaded, error, notice, refresh, applyRuntime, saved } = useReportState(busy);
       const promptRef = useAutoSizeTextarea(data.prompt);
       const blocked = Boolean(busy) || !loaded;
+      React.useEffect(() => {
+        if (previewDate && data.date && previewDate !== data.date) {
+          setPreview(null);
+          setPreviewDate(null);
+        }
+      }, [data.date, previewDate]);
       function mutate(key, path, body, message, { draft = false, config = false } = {}) {
-        return run(key, () => api(path, { method: "POST", body }), message, "正在处理…", async (result) => {
+        return run(key, async () => {
+          try {
+            return await api(path, { method: "POST", body });
+          } catch (error2) {
+            await refresh().catch(() => {
+            });
+            throw error2;
+          }
+        }, message, "正在处理…", async (result) => {
           applyRuntime(result);
           if (config) saved();
           await refresh({ draft });
@@ -530,22 +603,25 @@
         return run(
           "preview",
           async () => {
-            if (draftText.trim()) return { text: draftText, fromDraft: true };
+            if (draftText.trim()) return { text: draftText, fromDraft: true, date: draftDate };
             const draft = await api("/draft");
-            if (draft.ready) return { text: draft.text, fromDraft: true };
+            if (draft.ready) return { text: draft.text, fromDraft: true, date: draft.date };
             return api("/preview", { method: "POST", body: {} });
           },
           (result) => result.fromDraft ? "已显示当天生成的草稿（未发送），可以直接改" : "预览已生成（未发送），可以直接改",
           "正在收集提交并生成日报文案，约 20–60 秒…",
-          (result) => setPreview(formatPreview(result))
+          (result) => {
+            setPreview(formatPreview(result));
+            setPreviewDate(result.date ?? null);
+          }
         );
       }
       const sendMessage = (label) => (result) => result.result.reason === "already-sent" ? "今日日报已经发送，无需重复发送" : label;
       function sendPreview() {
-        return mutate("preview-send", "/draft/send", { text: preview }, sendMessage("预览已发送"));
+        return mutate("preview-send", "/draft/send", { text: preview, date: previewDate }, sendMessage("预览已发送"));
       }
       function savePreviewAsDraft() {
-        return mutate("preview-save", "/draft", { text: preview }, "已存为待确认草稿", { draft: true });
+        return mutate("preview-save", "/draft", { text: preview, date: previewDate }, "已存为待确认草稿", { draft: true });
       }
       const connected = data.webhookSet;
       return h(
@@ -594,6 +670,7 @@
           h("div", { className: "fdr-sep" }),
           h(RepositoryFields, {
             repositories: data.repositories,
+            candidates: data.defaultRepositories,
             onPick: pickRepo,
             picking: busy === "pick",
             disabled: blocked,
@@ -616,9 +693,13 @@
             sent: data.sentToday,
             onChange: editDraft,
             onReload: reloadDraft,
-            onSend: () => mutate("draft-send", "/draft/send", { text: draftText }, sendMessage("草稿已发送"))
+            onSend: () => mutate("draft-send", "/draft/send", { text: draftText, date: draftDate }, sendMessage("草稿已发送"))
           }) : null,
-          error || status || !loaded ? h("div", { className: "fdr-hint", role: "status", style: { color: error || /失败/.test(status) ? "#d92d20" : "var(--dsw-alias-state-success-primary,#17803d)" } }, error || status || "正在读取配置…") : null,
+          error || status || notice || !loaded ? h("div", {
+            className: "fdr-hint",
+            role: "status",
+            style: { color: error || /失败|作废/.test(status + notice) ? "#d92d20" : "var(--dsw-alias-state-success-primary,#17803d)" }
+          }, error || [status, notice].filter(Boolean).join("；") || "正在读取配置…") : null,
           preview !== null ? h(PreviewPanel, {
             text: preview,
             onChange: setPreview,

@@ -8,7 +8,7 @@
 ![Node.js](https://img.shields.io/badge/Node.js-22%2B-339933?style=flat-square&logo=node.js&logoColor=white)
 ![JavaScript](https://img.shields.io/badge/JavaScript-ESM-F7DF1E?style=flat-square&logo=javascript&logoColor=black)
 ![Cordis](https://img.shields.io/badge/Cordis-plugin-FF6B6B?style=flat-square)
-![tests](https://img.shields.io/badge/tests-150-brightgreen?style=flat-square)
+![tests](https://img.shields.io/badge/tests-179-brightgreen?style=flat-square)
 ![license](https://img.shields.io/badge/license-MIT-brightgreen?style=flat-square)
 
 A DeepSeek Harness plugin that turns selected Git repositories into a daily report sent through a Feishu custom bot. You only set the send time; the plugin collects your own commits, prepares the draft ahead of time so you can review and edit it, and sends on time.
@@ -19,7 +19,8 @@ A DeepSeek Harness plugin that turns selected Git repositories into a daily repo
 - 30 minutes before the send time: a new session generates the draft and asks `ask_user_question` whether to edit it.
 - The settings page also shows an editable textarea with the full draft; "预览提交" shows that draft directly and only generates a fresh preview when no draft exists yet.
 - At the send time the saved draft is sent; if none exists, one is generated on the spot.
-- One send per day: `sentDate` plus a file lock prevent duplicate delivery.
+- One send per day: `sentDate` plus a file lock prevent duplicate delivery; once the day is sent, scheduling moves to the next business day.
+- A one-off schedule is switched off only after a confirmed delivery; merely triggering a generation session or a failed send keeps it enabled.
 
 ## Quick start
 
@@ -37,15 +38,18 @@ The bundled `cordis.patch.yml` inserts the plugin into the tree; no manual patch
 
 ## Configuration
 
-Edited from Settings → 飞书日报, persisted to `config.json` in the plugin directory. The public repo ships only `config.example.json`; the first run copies it. The prompt lives in its own `prompt.txt` and the config keeps only the pointer; a missing default file is copied from `prompt.txt.example`.
+Edited from Settings → 飞书日报, persisted to `config.json` in the plugin directory. The public repo ships only `config.example.json`; the first run copies it. The prompt lives in its own `prompt.txt` and the config keeps only the pointer; a missing default file is copied from `prompt.txt.example`. Unchecked repository candidates on the settings page also come from `config.example.json` instead of a second hard-coded list.
+
+Session prompts now carry the full collect → draft → send flow and no longer depend on a skill. A leftover `cc-feishu-daily-report` skill under `~/.dsh/skills` can be deleted.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `webhook` | empty | Feishu custom bot URL (required). |
 | `prompt` | `./prompt.txt` | The prompt text, or a path to a prompt file (relative to `config.json`). The settings page edits the file content. |
-| `authors` | see example | Your Git author names, multiple aliases allowed. |
-| `repositories` | see example | Local repository paths to collect from. |
-| `schedule.deadline` | `17:30` | Send time; the draft is always generated 30 minutes earlier. |
+| `authors` | empty | Your Git author names, multiple aliases allowed; empty falls back to each repository `user.name`. |
+| `repositories` | empty | Local repository paths to collect from; the example ships none, add your own. |
+| `schedule.deadline` | `17:30` | Send time; the draft is always generated 30 minutes earlier. A legacy `time` is read as `deadline` and saved back as `deadline`. |
+| `schedule.timezone` | `Asia/Shanghai` | Business timezone: the report date, the trigger instant and the collection range all follow it, independent of the machine timezone. |
 
 ## Layout
 
@@ -53,8 +57,9 @@ Edited from Settings → 飞书日报, persisted to `config.json` in the plugin 
 index.js              host composition and plugin lifecycle
 client.js             generated single-file browser bundle for ModuleLoader
 utils/                focused JSON, file, HTTP, time, CLI, process, list and DOM helpers
+src/schedule.js       single source for schedule defaults, time→deadline migration and business date
 src/config.js         configuration persistence and editable-field validation
-src/state.js          shared Host/sender state and sent-date marking
+src/state.js          shared Host/sender state, cross-process lock and sent-date marking
 src/draft.js          draft storage and readiness
 src/report.js         sessions, draft delivery, connection tests and collection
 src/preview.js        isolated report preview and stable-file waiting
@@ -63,45 +68,47 @@ src/routes.js         settings API and error boundary
 src/collect.js        Git log parsing and multi-repository collection
 src/feishu.js         report cards, webhook delivery and receipt validation
 src/client/           entry, page, components, API, hooks, model and styles
-scripts/collect.mjs   collection CLI input/output and local snapshot
+scripts/collect.mjs   collection CLI input/output and private-directory snapshot
 scripts/send.mjs      delivery CLI input, same-day idempotency and file lock
-src/skill.js          bundled skill provider for SKILL.md
-SKILL.md              skill body shipped inside the plugin
+src/skill.js          optional skill provider; not registered when SKILL.md is absent
 test/                 utilities, modules, client and Host; localhost webhook mocks
 ```
 
 ### Module boundaries
 
-Generic helpers live in focused `utils/` modules and never depend on report business modules. Browser code imports only browser-safe utilities; Node file/CLI/process helpers stay in the Host and scripts. Stateless UI components receive data and callbacks through props, while hooks share feedback and textarea sizing. The Host entry keeps its existing public exports.
+Generic helpers live in focused `utils/` modules and never depend on report business modules. Browser code imports only browser-safe utilities; Node file/CLI/process helpers stay in the Host and scripts. Stateless UI components receive data and callbacks through props, while hooks share feedback and textarea sizing. The Host entry keeps its existing public exports. Issues found in this pass but left unchanged are listed in [ISSUES.md](ISSUES.md).
 
 - `utils/error.js` extracts messages and subprocess diagnostics; business prefixes and truncation stay with callers.
 - `utils/object.js` copies allowlisted own fields, preserving null and falsy values; field lists remain in business modules.
-- `utils/time.js` parses clocks and validates timezones without owning report defaults or scheduling policy.
+- `utils/time.js` parses clocks, validates timezones and business dates, and converts instants in a given zone; the send-time default and the draft lead stay in `src/schedule.js` and the scheduler.
+- `utils/array.js` toggles and deduplicates lists and picks the first candidate passing a check; business defaults stay with callers.
 - `utils/http.js` owns JSON transport, combined cancellation/timeouts and response assertions; endpoint contracts remain in the client API.
 - `utils/react.js` shares action and textarea hooks with injected Host React. `src/client/hooks.js` is only a compatibility re-export.
 - Draft and preview components reuse `ReportTextEditor` layout while keeping their distinct actions.
 
-Build tests guard the utility dependency direction, browser safety, compatibility exports and generated bundle consistency. Deferred findings are recorded in [ISSUES.md](ISSUES.md).
+Build tests guard the utility dependency direction, browser safety, compatibility exports and generated bundle consistency.
 
 ## Development and tests
 
 ```sh
 npm ci
 npm run build
-npm test   # 150 checks including parameterized subtests
+npm test   # 179 checks including parameterized subtests
 ```
 
 Edit `src/client/` or its browser-safe utilities, then rebuild `client.js`; do not hand-edit the generated bundle. All testing packages are development-only; React remains provided by the Host and there are no new production dependencies. Development tests require Node.js 22.13+ for jsdom 29; plugin runtime support stays at Node.js 22+.
 
-The 150 checks use real React/ReactDOM with StrictMode, React Testing Library, user-event and jsdom rather than a hand-written React simulation. Coverage includes JSON null/non-JSON/falsy bodies, action mutexes, state hydration, stale responses, unmount cleanup, local edit preservation, editable empty previews, concurrent delivery, and timer disposal. An end-to-end local test uses actual Host routes, the sender subprocess and a localhost webhook, with only the model session replaced by a deterministic fixture. No private `config.json` or production webhook is required.
+The 179 checks use real React/ReactDOM with StrictMode, React Testing Library, user-event and jsdom rather than a hand-written React simulation. Coverage includes JSON null/non-JSON/falsy bodies, action mutexes, state hydration, stale responses, unmount cleanup, local edit preservation, editable empty previews, concurrent delivery, and timer disposal. An end-to-end local test uses actual Host routes, the sender subprocess and a localhost webhook, with only the model session replaced by a deterministic fixture. No private `config.json` or production webhook is required.
 
 ### State contract
 
 `src/status.js` supplies the shared authoritative snapshot for state reads and mutation receipts. Actions are serialized through completion of their follow-up refresh; refresh failures are distinguished from mutation failures to avoid accidental resubmission. The page refreshes on focus and every 15 seconds without overwriting unsaved edits. The server calculates `sentToday` using the configured timezone. HTTP success alone is insufficient: successful responses must be valid JSON objects with endpoint-specific fields, and sending must receive an explicit success code before recording delivery.
 
+The business date has a single source: the configured timezone decides which day a report belongs to, when it fires and which commit range is collected. Drafts and previews carry that date, so content from a previous day is never sent as today's. Schedule defaults and the `time`→`deadline` migration live in `src/schedule.js`; reads fall back on bad fields, writes reject them. Configuration is validated before anything is written, so a rejected save leaves `config.json` and the prompt file untouched. State and configuration are written atomically and state merges run inside a cross-process lock that only removes its own lock and takes over from a crashed holder; a corrupted state file or a mistyped field fails the read instead of silently resetting the sent marker. The sender only delivers the current business day; backfilling an older date requires `--force`, and a card that was delivered but could not be marked is reported as delivered-but-unmarked so callers do not resend.
+
 ## Security
 
-The webhook can post to your group. Only `config.example.json` (empty webhook) is committed; `config.json` is ignored, and the browser sees only a masked value.
+The webhook can post to your group. Only `config.example.json` (empty webhook) is committed; `config.json` is ignored, and the browser sees only a masked value. Configuration, state, drafts, previews and collection snapshots live in a private directory with 0600 files and 0700 directories, never in world-readable `/tmp`.
 
 ## License
 

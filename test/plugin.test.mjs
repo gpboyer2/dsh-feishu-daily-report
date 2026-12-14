@@ -74,14 +74,15 @@ async function call(name, method = 'GET', body) {
   return route.fetch(new Request(`http://local/api/feishu-daily-report/${name}`, init))
 }
 
-test('bundled skill is provided by the plugin, not ~/.dsh/skills', async () => {
-  assert.equal(providers.length, 1)
-  const provider = providers[0]()
-  const listed = await provider.list()
-  assert.equal(listed[0].name, 'cc-feishu-daily-report')
-  const skill = await provider.get()
-  assert.match(skill.content, /collect\.mjs/)
-  assert.ok(!skill.content.includes('~/.dsh/skills/cc-feishu-daily-report'), '技能不应引用已删除的独立目录')
+test('SKILL.md 不在时不注册技能；文件在时 provider 仍按原样提供', async () => {
+  assert.equal(fs.existsSync(path.join(ROOT, 'SKILL.md')), false, '技能文件已从仓库删除')
+  assert.equal(providers.length, 0, '技能文件缺失时不能把 ENOENT 抛给宿主技能列表')
+  const file = path.join(tmp, 'SKILL.md')
+  fs.writeFileSync(file, '---\nname: cc-feishu-daily-report\ndescription: 测试技能\n---\n\n流程：collect.mjs\n', 'utf8')
+  const { dailyReportSkillProvider } = await import('../src/skill.js')
+  const provider = dailyReportSkillProvider(file)
+  assert.equal((await provider.list())[0].name, 'cc-feishu-daily-report')
+  assert.match((await provider.get()).content, /collect\.mjs/)
 })
 
 test('registers all seven host routes', () => {
@@ -102,7 +103,8 @@ test('state masks webhook and exposes config', async () => {
   const data = await res.json()
   assert.equal(data.webhookSet, true)
   assert.ok(data.webhookMasked.includes('…') || data.webhookMasked.endsWith('****'), 'webhook 必须掩码')
-  assert.equal(data.repositories.length, 4)
+  assert.equal(data.repositories.length, 0, '示例不带作者本机仓库路径')
+  assert.equal(data.defaultRepositories.length, 0, '页面候选来源来自随包示例，只定义一次')
   assert.match(data.prompt, /生成今日工作日报/, '设置页拿到的应是提示词正文，不是文件路径')
   assert.equal(data.schedule.enabled, false)
   assert.equal(data.schedule.deadline, '17:30')
@@ -131,7 +133,7 @@ test('preview returns the report body without sending', async () => {
   const res = await call('preview', 'POST', {})
   assert.equal(res.status, 200)
   const data = await res.json()
-  assert.equal(data.repositories.length, 4)
+  assert.equal(data.repositories.length, 0)
   assert.match(data.text, /把预览接口改成返回日报正文/)
   assert.equal(received.length, 0, 'preview must not POST to webhook')
 })
@@ -148,14 +150,15 @@ test('test route posts an interactive card to webhook', async () => {
 })
 
 test('draft can be edited from the settings page and sent', async () => {
-  const saved = await call('draft', 'POST', { text: '草稿初版\n' })
+  const date = (await (await call('state')).json()).date
+  const saved = await call('draft', 'POST', { text: '草稿初版\n', date })
   assert.equal(saved.status, 200)
   const loaded = await (await call('draft')).json()
   assert.equal(loaded.text, '草稿初版\n')
   assert.equal(loaded.ready, true)
 
   const before = received.length
-  const sent = await call('draft/send', 'POST', { text: '用户改好的日报\n' })
+  const sent = await call('draft/send', 'POST', { text: '用户改好的日报\n', date })
   assert.equal(sent.status, 200)
   const receipt = await sent.json()
   assert.equal(receipt.result.ok, true)
@@ -166,6 +169,14 @@ test('draft can be edited from the settings page and sent', async () => {
   assert.equal(received.length, before + 1)
   assert.match(received[received.length - 1].body.card.elements[0].text.content, /用户改好的日报/)
 })
+
+async function todayOf() {
+  return (await (await call('state')).json()).date
+}
+
+function clearState() {
+  fs.rmSync(path.join(stateDir, 'state.json'), { force: true })
+}
 
 async function sendViaCli(date, extra = []) {
   const draft = path.join(tmp, `draft-${date}.md`)
@@ -186,7 +197,7 @@ test('review prompt asks the user before sending', async () => {
       prompt: async (spec) => { prompts.push(spec) },
     }),
   }
-  const sessionId = await invokeReview(ctx, original, '2026-12-11')
+  const sessionId = await invokeReview(ctx, { ...original, authors: ['卿贵鹏'] }, '2026-12-11')
   assert.equal(sessionId, 'session-test')
   const text = prompts[0].content[0].text
   assert.match(text, /ask_user_question/)
@@ -196,12 +207,16 @@ test('review prompt asks the user before sending', async () => {
   assert.match(text, /不要发送/)
   assert.match(text, /日报提示词（格式、文风、条数一律以它为准）/, '会话里应直接带上提示词正文')
   assert.match(text, /测试提示词|生成今日工作日报/, '带上的是提示词文件的内容')
+  assert.match(text, /不要调用任何技能/, '流程自包含，不再依赖已删除的技能')
+  assert.match(text, /collect\.mjs --date 2026-12-11/, '取数命令带业务日期')
 })
 
 test('fallback sends an existing draft and marks the date', async () => {
+  clearState()
+  const date = await todayOf()
   fs.mkdirSync(stateDir, { recursive: true })
-  fs.writeFileSync(path.join(stateDir, 'draft-2026-12-13.md'), '兜底日报正文\n', 'utf8')
-  const result = await sendDraft('2026-12-13')
+  fs.writeFileSync(path.join(stateDir, `draft-${date}.md`), '兜底日报正文\n', 'utf8')
+  const result = await sendDraft(date)
   assert.equal(result.ok, true)
   assert.equal(result.marked, true)
 })
@@ -214,28 +229,45 @@ test('deadline rolls to tomorrow once passed', () => {
 })
 
 test('same date sends once; no-mark never consumes the slot', async () => {
-  const first = await sendViaCli('2026-12-11')
+  clearState()
+  const date = await todayOf()
+  const first = await sendViaCli(date)
   assert.equal(first.ok, true)
   assert.equal(first.marked, true)
-  const second = await sendViaCli('2026-12-11')
+  const second = await sendViaCli(date)
   assert.equal(second.ok, false)
   assert.equal(second.reason, 'already-sent')
 
-  const testSend = await sendViaCli('2026-12-12', ['--no-mark'])
+  const testSend = await sendViaCli(date, ['--no-mark'])
   assert.equal(testSend.marked, false)
-  const realSend = await sendViaCli('2026-12-12')
+  const realSend = await sendViaCli(date, ['--force'])
   assert.equal(realSend.ok, true)
-  const afterSent = await sendViaCli('2026-12-12', ['--no-mark'])
+  const afterSent = await sendViaCli(date, ['--no-mark'])
   assert.equal(afterSent.ok, true, '当天已发日报后仍能测试 Webhook')
   assert.equal(afterSent.marked, false)
 })
 
 test('concurrent CLI sends preserve the single-delivery file lock', async () => {
+  clearState()
+  const date = await todayOf()
   const before = received.length
-  const results = await Promise.all([sendViaCli('2030-01-01'), sendViaCli('2030-01-01')])
+  const results = await Promise.all([sendViaCli(date), sendViaCli(date)])
   assert.equal(results.filter((result) => result.ok).length, 1)
   assert.equal(results.filter((result) => result.reason === 'already-sent').length, 1)
   assert.equal(received.length, before + 1)
+})
+
+test('只发当天的日报：非当天日期必须显式 --force', async () => {
+  const draft = path.join(tmp, 'draft-past.md')
+  fs.writeFileSync(draft, '历史日报\n', 'utf8')
+  const run = (extra) => execFileAsync(process.execPath, [
+    path.join(ROOT, 'scripts/send.mjs'), '--text-file', draft, '--date', '2020-01-01',
+    '--webhook', `http://127.0.0.1:${port}/hook`, ...extra,
+  ], { encoding: 'utf8' })
+  const before = received.length
+  await assert.rejects(run([]), /只发送当天/)
+  assert.equal(received.length, before, '被拒绝的补发不能投递')
+  assert.equal(JSON.parse((await run(['--force'])).stdout.trim()).ok, true)
 })
 
 test('config routes preserve JSON and validation error boundaries', async () => {
@@ -302,6 +334,38 @@ test('missing config is seeded from config.example.json', async () => {
   assert.ok(fs.existsSync(configPath), '首次运行应从示例生成 config.json')
   const seeded = JSON.parse(fs.readFileSync(configPath, 'utf8'))
   assert.equal(seeded.webhook, '', '示例配置不能带真实 Webhook')
+})
+
+test('草稿与发送拒绝非当天的业务日期', async () => {
+  const stale = await call('draft', 'POST', { text: '昨天的草稿', date: '2020-01-01' })
+  assert.equal(stale.status, 400)
+  assert.match((await stale.json()).error, /今天已是/)
+  const before = (await (await call('draft')).json()).text
+  const send = await call('draft/send', 'POST', { text: '昨天的草稿', date: '2020-01-01' })
+  assert.equal(send.status, 400)
+  assert.equal((await (await call('draft')).json()).text, before, '被拒绝的发送不能改写当天草稿')
+  const date = (await (await call('state')).json()).date
+  assert.match(date, /^\d{4}-\d{2}-\d{2}$/)
+  const missing = await call('draft', 'POST', { text: '不带日期的草稿' })
+  assert.equal(missing.status, 400, '写入类请求必须带业务日期')
+  assert.match((await missing.json()).error, /缺少草稿日期/)
+  assert.equal((await call('draft', 'POST', { text: '今天的草稿', date })).status, 200)
+})
+
+test('状态损坏或日期非法时发送脚本直接失败，不当成今天没发过', async () => {
+  const draft = path.join(tmp, 'draft-guard.md')
+  fs.writeFileSync(draft, '测试日报正文\n', 'utf8')
+  const send = (date) => execFileAsync(process.execPath, [
+    path.join(ROOT, 'scripts/send.mjs'), '--text-file', draft, '--date', date, '--webhook', `http://127.0.0.1:${port}/hook`,
+  ], { encoding: 'utf8' })
+  const before = received.length
+  await assert.rejects(send('2026-13-45'), /日期格式/)
+  const date = await todayOf()
+  fs.mkdirSync(stateDir, { recursive: true })
+  fs.writeFileSync(path.join(stateDir, 'state.json'), 'not-json')
+  await assert.rejects(send(date))
+  fs.rmSync(path.join(stateDir, 'state.json'), { force: true })
+  assert.equal(received.length, before, '两次失败都不能投递')
 })
 
 test.after(() => {

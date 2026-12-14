@@ -8,11 +8,11 @@ import { arg, emit, readStdin } from '../utils/cli.js'
 import { stringifyJson, parseJsonResponse } from '../utils/json.js'
 import { readJson, writeJson, readTextIfExists, writeText } from '../utils/file.js'
 import { json, readBody, fetchJson, assertResponseField } from '../utils/http.js'
-import { dateInTimezone, atTime, formatTime, parseTime, validateTimezone } from '../utils/time.js'
+import { dateInTimezone, atTime, formatTime, isBusinessDate, parseTime, validateTimezone, zonedIso } from '../utils/time.js'
 import { errorMessage, errorDiagnostic } from '../utils/error.js'
 import { pickOwn } from '../utils/object.js'
 import { maskWebhook } from '../utils/mask.js'
-import { toggleItem, mergeUnique } from '../utils/array.js'
+import { toggleItem, mergeUnique, firstValid } from '../utils/array.js'
 import { resizeTextarea } from '../utils/dom.js'
 import { runJsonScript } from '../utils/process.js'
 
@@ -199,6 +199,21 @@ test('date utilities retain timezone date and next-local-day scheduling behavior
   assert.equal(formatTime(null), '未安排')
 })
 
+test('业务日期校验只认真实存在的 YYYY-MM-DD，不靠格式放行坏日期', () => {
+  assert.equal(isBusinessDate('2026-12-14'), true)
+  assert.equal(isBusinessDate('2026-02-30'), false)
+  assert.equal(isBusinessDate('2026-13-45'), false)
+  assert.equal(isBusinessDate('2026-2-4'), false)
+  for (const value of ['昨天', '', null, 20261214]) assert.equal(isBusinessDate(value), false)
+})
+
+test('带时区的格式化按指定时区显示，不跟本机走', () => {
+  const ms = Date.UTC(2026, 11, 14, 9, 30)
+  assert.equal(formatTime(ms, 'Asia/Shanghai'), '12/14 17:30')
+  assert.equal(formatTime(ms, 'UTC'), '12/14 09:30')
+  assert.equal(zonedIso(ms, 'UTC'), '2026-12-14T09:30:00+00:00')
+})
+
 test('webhook masks never return a complete token', () => {
   assert.equal(maskWebhook(null), '')
   assert.equal(maskWebhook('token'), '****')
@@ -212,6 +227,17 @@ test('list helpers toggle and deduplicate without mutating inputs', () => {
   assert.deepEqual(toggleItem(items, 'three'), ['one', 'two', 'three'])
   assert.deepEqual(mergeUnique(items, ['two', 'three', 'three']), ['one', 'two', 'three'])
   assert.deepEqual(items, ['one', 'two'])
+})
+
+test('首个通过校验的候选由公共工具选出，坏值不遮蔽后面的合法值', () => {
+  const positive = (value) => { if (value <= 0) throw new Error('需要正数') }
+  assert.equal(firstValid([null, undefined, -1, 3, 4], positive, 0), 3)
+  assert.equal(firstValid([-1, 0], positive, 0), 0)
+  assert.equal(firstValid([], positive, 'fallback'), 'fallback')
+  const items = ['a']
+  const numeric = (value) => { if (typeof value !== 'number') throw new Error('需要数字') }
+  assert.equal(firstValid(items, numeric, 'fallback'), 'fallback')
+  assert.deepEqual(items, ['a'])
 })
 
 test('textarea resizing resets height before measuring and supports a missing ref', () => {

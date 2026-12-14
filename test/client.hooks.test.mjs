@@ -188,6 +188,27 @@ test('后台刷新保持本地未保存配置与草稿，历史发送日期不�
   assert.doesNotMatch(container.querySelector('.fdr-next').textContent, /今日已发/)
 })
 
+test('跨日后本地草稿编辑作废并提示，不会把昨天的内容发出去', async (t) => {
+  const f = fixture(t); f.setDraft('昨天的草稿')
+  const { user } = await page()
+  const draft = await screen.findByRole('textbox', { name: '待确认草稿' })
+  await user.clear(draft); await user.type(draft, '昨天改的正文')
+  f.state.date = '2026-12-15'
+  f.setDraft('今天的新草稿')
+  await user.click(button('重新读取状态'))
+  await waitFor(() => assert.match(screen.getByRole('status').textContent, /草稿编辑已作废/))
+  assert.equal((await screen.findByRole('textbox', { name: '待确认草稿' })).value, '今天的新草稿')
+})
+
+test('发送与存草稿都带上业务日期', async (t) => {
+  const f = fixture(t); f.setDraft('当天草稿')
+  const { user } = await page()
+  await screen.findByRole('textbox', { name: '待确认草稿' })
+  await user.click(button('发送这份草稿'))
+  await waitFor(() => assert.match(screen.getByRole('status').textContent, /草稿已发送/))
+  assert.equal(f.calls.find((c) => c.path === '/draft/send').body.date, '2026-12-14')
+})
+
 test('focus 刷新接收后台完成状态，不需要重新打开设置页', async (t) => {
   const f = fixture(t)
   const { container } = await page()
@@ -280,8 +301,33 @@ test('迟到状态响应不能覆盖较新的状态，迟到草稿不能覆盖�
   await act(async () => window.dispatchEvent(new window.Event('focus')))
   const draft = screen.getByRole('textbox', { name: '待确认草稿' })
   await user.clear(draft); await user.type(draft, '请求期间编辑')
-  await act(async () => slowDraft.resolve(response({ ok: true, ready: true, text: '过时草稿' })))
+  await act(async () => slowDraft.resolve(response({ ok: true, date: f.state.date, ready: true, text: '过时草稿' })))
   assert.equal(draft.value, '请求期间编辑')
+  assert.equal(screen.queryByRole('status'), null, '迟到的草稿响应应被接受，不该报错')
+})
+
+test('跨日后重读草稿失败，旧正文不会带着今天的日期发出去', async (t) => {
+  const f = fixture(t); f.setDraft('昨天的草稿')
+  const { user } = await page()
+  const draft = await screen.findByRole('textbox', { name: '待确认草稿' })
+  await user.clear(draft); await user.type(draft, '昨天改的正文')
+  f.state.date = '2026-12-15'
+  f.handlers.set('GET /draft', () => response({ error: '读取失败' }, 500))
+  await user.click(button('重新读取状态'))
+  await waitFor(() => assert.match(screen.getByRole('status').textContent, /失败/))
+  assert.equal(screen.getByRole('textbox', { name: '待确认草稿' }).value, '', '重读失败不能留着昨天的正文')
+  assert.equal(button('发送这份草稿').disabled, true)
+  assert.equal(f.calls.some((c) => c.path === '/draft/send'), false)
+})
+
+test('日期未知时页面照常可用，草稿与预览都不可发送', async (t) => {
+  const f = fixture(t); f.setDraft('当天草稿'); f.state.date = null
+  const { user } = await page()
+  await waitFor(() => assert.match(screen.getByRole('status').textContent, /格式错误/))
+  assert.equal(button('保存配置').disabled, false, '配置动作不该被日期未知挡住')
+  assert.equal(document.querySelector('textarea[aria-label="待确认草稿"]').value, '', '日期未知时不能留着可发送的正文')
+  assert.equal(button('发送这份草稿').disabled, true)
+  assert.equal(f.calls.some((c) => c.path === '/draft/send'), false)
 })
 
 test('卸载清理初始化请求、轮询及 focus 订阅，迟到响应不会复活页面', async (t) => {

@@ -15,13 +15,30 @@ export function createComponents(React, options = {}) {
 
   function Page() {
     const [preview, setPreview] = React.useState(null)
+    const [previewDate, setPreviewDate] = React.useState(null)
     const { busy, status, setStatus, run } = useAction()
-    const { data, patch, draftText, editDraft, loaded, error, refresh, applyRuntime, saved } = useReportState(busy)
+    const { data, patch, draftText, draftDate, editDraft, loaded, error, notice, refresh, applyRuntime, saved } = useReportState(busy)
     const promptRef = useAutoSizeTextarea(data.prompt)
     const blocked = Boolean(busy) || !loaded
 
+    // 业务日期变了：预览文本同样属于上一天，直接作废。
+    React.useEffect(() => {
+      if (previewDate && data.date && previewDate !== data.date) {
+        setPreview(null)
+        setPreviewDate(null)
+      }
+    }, [data.date, previewDate])
+
     function mutate(key, path, body, message, { draft = false, config = false } = {}) {
-      return run(key, () => api(path, { method: 'POST', body }), message, '正在处理…', async (result) => {
+      // 失败后也刷新一次：跨日被拒时页面立刻拿到新日期与作废后的草稿。
+      return run(key, async () => {
+        try {
+          return await api(path, { method: 'POST', body })
+        } catch (error) {
+          await refresh().catch(() => {})
+          throw error
+        }
+      }, message, '正在处理…', async (result) => {
         applyRuntime(result)
         if (config) saved()
         await refresh({ draft })
@@ -55,21 +72,24 @@ export function createComponents(React, options = {}) {
     function previewReport() {
       // 已有草稿优先使用本地编辑；没有则读取当天草稿，不重复生成。
       return run('preview', async () => {
-        if (draftText.trim()) return { text: draftText, fromDraft: true }
+        if (draftText.trim()) return { text: draftText, fromDraft: true, date: draftDate }
         const draft = await api('/draft')
-        if (draft.ready) return { text: draft.text, fromDraft: true }
+        if (draft.ready) return { text: draft.text, fromDraft: true, date: draft.date }
         return api('/preview', { method: 'POST', body: {} })
       }, (result) => result.fromDraft ? '已显示当天生成的草稿（未发送），可以直接改' : '预览已生成（未发送），可以直接改',
-      '正在收集提交并生成日报文案，约 20–60 秒…', (result) => setPreview(formatPreview(result)))
+      '正在收集提交并生成日报文案，约 20–60 秒…', (result) => {
+        setPreview(formatPreview(result))
+        setPreviewDate(result.date ?? null)
+      })
     }
 
     const sendMessage = (label) => (result) => result.result.reason === 'already-sent' ? '今日日报已经发送，无需重复发送' : label
     function sendPreview() {
-      return mutate('preview-send', '/draft/send', { text: preview }, sendMessage('预览已发送'))
+      return mutate('preview-send', '/draft/send', { text: preview, date: previewDate }, sendMessage('预览已发送'))
     }
 
     function savePreviewAsDraft() {
-      return mutate('preview-save', '/draft', { text: preview }, '已存为待确认草稿', { draft: true })
+      return mutate('preview-save', '/draft', { text: preview, date: previewDate }, '已存为待确认草稿', { draft: true })
     }
 
     const connected = data.webhookSet
@@ -97,7 +117,7 @@ export function createComponents(React, options = {}) {
         ),
         h('div', { className: 'fdr-sep' }),
         h(RepositoryFields, {
-          repositories: data.repositories, onPick: pickRepo, picking: busy === 'pick', disabled: blocked,
+          repositories: data.repositories, candidates: data.defaultRepositories, onPick: pickRepo, picking: busy === 'pick', disabled: blocked,
           onToggle: (repo) => patch({ repositories: toggleItem(data.repositories, repo) }),
         }),
         h('div', { className: 'fdr-sep' }),
@@ -111,9 +131,12 @@ export function createComponents(React, options = {}) {
         ),
         (data.draftReady || draftText) ? h(DraftEditor, {
           text: draftText, disabled: blocked, sent: data.sentToday, onChange: editDraft, onReload: reloadDraft,
-          onSend: () => mutate('draft-send', '/draft/send', { text: draftText }, sendMessage('草稿已发送')),
+          onSend: () => mutate('draft-send', '/draft/send', { text: draftText, date: draftDate }, sendMessage('草稿已发送')),
         }) : null,
-        (error || status || !loaded) ? h('div', { className: 'fdr-hint', role: 'status', style: { color: error || /失败/.test(status) ? '#d92d20' : 'var(--dsw-alias-state-success-primary,#17803d)' } }, error || status || '正在读取配置…') : null,
+        (error || status || notice || !loaded) ? h('div', {
+          className: 'fdr-hint', role: 'status',
+          style: { color: error || /失败|作废/.test(status + notice) ? '#d92d20' : 'var(--dsw-alias-state-success-primary,#17803d)' },
+        }, error || [status, notice].filter(Boolean).join('；') || '正在读取配置…') : null,
         preview !== null ? h(PreviewPanel, {
           text: preview, onChange: setPreview, onSend: sendPreview, onSave: savePreviewAsDraft, disabled: blocked, sent: data.sentToday,
         }) : null

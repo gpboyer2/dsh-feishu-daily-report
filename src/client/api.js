@@ -1,5 +1,6 @@
 import { fetchJson, assertResponseField as assertField } from '../../utils/http.js'
 import { isJsonObject } from '../../utils/json.js'
+import { isBusinessDate } from '../../utils/time.js'
 import { stateData, validateRuntime } from './model.js'
 
 const API = '/api/feishu-daily-report'
@@ -16,6 +17,7 @@ export async function api(path, options = {}) {
   const method = options.method || 'GET'
   if (path === '/preview' || (path === '/draft' && method === 'GET')) {
     assertField(typeof result.text === 'string', `${path}.text`)
+    assertField(isBusinessDate(result.date), `${path}.date`)
     if (path === '/draft') assertField(typeof result.ready === 'boolean', 'draft.ready')
   }
   if (path === '/config') {

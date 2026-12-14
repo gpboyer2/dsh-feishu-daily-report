@@ -7,18 +7,27 @@ export function createUseReportState(React) {
   return function useReportState(busy) {
     const [data, setData] = React.useState(initialData)
     const [draftText, setDraftText] = React.useState('')
+    const [draftDate, setDraftDateState] = React.useState(null)
     const [loaded, setLoaded] = React.useState(false)
     const [error, setError] = React.useState('')
+    const [notice, setNotice] = React.useState('')
     const mounted = React.useRef(false)
     const initialized = React.useRef(false)
     const requestId = React.useRef(0)
     const configDirty = React.useRef(false)
     const draftDirty = React.useRef(false)
     const draftRevision = React.useRef(0)
+    const draftDateRef = React.useRef(null)
+
+    // 正文属于哪一天：发送与存草稿都带它，不用「当前日期」冒充文本来源日期。
+    function setDraftDate(value) {
+      draftDateRef.current = value
+      setDraftDateState(value)
+    }
 
     const refresh = React.useCallback(async ({ draft = false, signal } = {}) => {
       const id = ++requestId.current
-      const revision = draftRevision.current
+      let revision = draftRevision.current
       const current = () => mounted.current && requestId.current === id
       const result = await api('/state', { signal }).catch((failure) => {
         if (!current() || signal?.aborted) return null
@@ -30,7 +39,17 @@ export function createUseReportState(React) {
       setData((prev) => hydrate ? { ...result, webhook: prev.webhook } : { ...prev, ...runtimePatch(result) })
       setLoaded(true)
       setError('')
-      if (draft || (result.draftReady && !draftDirty.current)) {
+      // 业务日期变了：本地编辑属于上一天，立刻作废；重读成功前正文为空，发送按钮不可用。
+      const stale = draftDateRef.current !== null && result.date !== draftDateRef.current
+      if (stale) {
+        if (draftDirty.current) setNotice(`日期已变为 ${result.date}，之前未发送的草稿编辑已作废`)
+        draftDirty.current = false
+        ++draftRevision.current
+        revision = draftRevision.current
+        setDraftText('')
+        setDraftDate(null)
+      }
+      if (draft || stale || (result.draftReady && !draftDirty.current)) {
         const content = await api('/draft', { signal }).catch((failure) => {
           if (!current() || signal?.aborted) return null
           throw failure
@@ -38,9 +57,11 @@ export function createUseReportState(React) {
         if (!content || !current() || revision !== draftRevision.current) return
         setDraftText(content.text)
         draftDirty.current = false
+        setDraftDate(content.date)
         setData((prev) => ({ ...prev, draftReady: content.ready }))
       } else if (!draftDirty.current) {
         setDraftText('')
+        setDraftDate(result.date ?? null)
       }
     }, [])
 
@@ -80,6 +101,7 @@ export function createUseReportState(React) {
     function editDraft(text) {
       draftDirty.current = true
       ++draftRevision.current
+      setNotice('')
       setDraftText(text)
     }
     function applyRuntime(result) {
@@ -92,6 +114,6 @@ export function createUseReportState(React) {
       configDirty.current = false
       setData((prev) => ({ ...prev, webhook: '' }))
     }
-    return { data, patch, draftText, editDraft, loaded, error, refresh, applyRuntime, saved }
+    return { data, patch, draftText, draftDate, editDraft, loaded, error, notice, refresh, applyRuntime, saved }
   }
 }

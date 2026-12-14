@@ -45,9 +45,10 @@ const controller = {
 apply({
   get: (name) => name === 'sessionController' ? controller : undefined,
   effect: (fn) => dispose.push(fn()),
-  inject: (names, fn) => names.includes('skills') ? fn({ skills: { registerProvider() {} } }) : fn({
-    connection: { fetch: { register: (spec) => routes.set(spec.path, spec) } }, effect: (fn) => fn(),
-  }),
+  inject: (names, fn) => {
+    assert.deepEqual(names, ['connection'], '技能文件已删除，不应再注入 skills')
+    fn({ connection: { fetch: { register: (spec) => routes.set(spec.path, spec) } }, effect: (fn) => fn() })
+  },
 })
 
 test.after(() => { cleanup(); for (const fn of dispose) fn?.(); webhook.close(); fs.rmSync(tmp, { recursive: true, force: true }) })

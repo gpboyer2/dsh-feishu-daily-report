@@ -23,6 +23,7 @@ export function response(data, status = 200) {
 
 export function fixture(t) {
   const state = {
+    date: '2026-12-14',
     webhookSet: true, webhookMasked: 'masked', prompt: '按项目分组写日报',
     repositories: ['/test/repo'], authors: ['tester'],
     schedule: { enabled: true, mode: 'daily', deadline: '17:00', timezone: 'Asia/Shanghai' },
@@ -46,18 +47,18 @@ export function fixture(t) {
       delete state.webhook
       return response({ ok: true, ...state })
     }
-    if (path === '/draft' && method === 'GET') return response({ ok: true, text: draft, ready: Boolean(draft.trim()) })
+    if (path === '/draft' && method === 'GET') return response({ ok: true, date: state.date, text: draft, ready: Boolean(draft.trim()) })
     if (path === '/draft' && method === 'POST') {
       draft = body.text
       state.draftReady = Boolean(draft.trim())
-      return response({ ok: true, chars: draft.length, ...state })
+      return response({ ok: true, date: state.date, chars: draft.length, ...state })
     }
     if (path === '/draft/send') {
       draft = body.text
       state.sentDate = '2026-12-14'; state.sentToday = true; state.draftReady = true
       return response({ ok: true, result: { ok: true }, ...state })
     }
-    if (path === '/preview') return response({ ok: true, text: '今天完成了状态同步修复。', repositories: [] })
+    if (path === '/preview') return response({ ok: true, date: state.date, text: '今天完成了状态同步修复。', repositories: [] })
     if (path === '/now') return response({ ok: true, sessionId: 'session-test' })
     if (path === '/test') return response({ ok: true, result: { code: 0 } })
     return response({ error: 'not found' }, 404)

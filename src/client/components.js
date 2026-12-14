@@ -1,9 +1,10 @@
 import { formatTime, parseTime } from '../../utils/time.js'
+import { DEFAULT_DEADLINE, SCHEDULE_MODES } from '../schedule.js'
 import { mergeUnique } from '../../utils/array.js'
-import { DEFAULT_REPOS } from './model.js'
 
 const HOURS = Array.from({ length: 24 }, (_, index) => String(index).padStart(2, '0'))
 const MINUTES = Array.from({ length: 60 }, (_, index) => String(index).padStart(2, '0'))
+const MODE_LABELS = { daily: '每天', once: '指定一次' }
 
 /** 在工厂里绑定宿主 React；组件不持有业务状态，通过 props 组合。 */
 export function createFields(React) {
@@ -23,10 +24,10 @@ export function createFields(React) {
     }, props.children)
   }
 
-  function RepositoryFields({ repositories, onToggle, onPick, picking, disabled }) {
+  function RepositoryFields({ repositories, candidates, onToggle, onPick, picking, disabled }) {
     return h(React.Fragment, null,
       h('div', { className: 'fdr-label' }, '日报来源', h('span', { className: 'fdr-hint' }, '只统计你本人的提交')),
-      h('div', { className: 'fdr-repos' }, mergeUnique(DEFAULT_REPOS, repositories).map((repo) => {
+      h('div', { className: 'fdr-repos' }, mergeUnique(candidates, repositories).map((repo) => {
         const on = repositories.includes(repo)
         return h('label', { key: repo, className: 'fdr-chip ' + (on ? 'fdr-chip-on' : '') },
           h('input', { type: 'checkbox', checked: on, disabled, onChange: () => onToggle(repo) }), repo.split('/').pop()
@@ -40,9 +41,9 @@ export function createFields(React) {
 
   function ScheduleFields({ data, onChange, disabled }) {
     const schedule = data.schedule
-    const current = String(schedule.deadline || schedule.time || '17:30')
+    const current = String(schedule.deadline || DEFAULT_DEADLINE)
     let clock
-    try { clock = parseTime(current) } catch { clock = { hour: 17, minute: 30 } }
+    try { clock = parseTime(current) } catch { clock = parseTime(DEFAULT_DEADLINE) }
     const hour = String(clock.hour).padStart(2, '0')
     const minute = String(clock.minute).padStart(2, '0')
     const pick = (nextHour, nextMinute) => onChange({ deadline: `${nextHour}:${nextMinute}` })
@@ -54,7 +55,7 @@ export function createFields(React) {
       }, h('span', { className: 'fdr-switch-thumb' })),
       h('span', { className: 'fdr-label', style: { margin: 0 } }, '定时发送'),
       h('select', { className: 'fdr-select', value: schedule.mode, disabled, 'aria-label': '定时模式', onChange: (event) => onChange({ mode: event.target.value }) },
-        h('option', { value: 'daily' }, '每天'), h('option', { value: 'once' }, '指定一次')
+        SCHEDULE_MODES.map((value) => h('option', { key: value, value }, MODE_LABELS[value] || value))
       ),
       // 浏览器原生时间框按系统区域显示，12 小时制下 17:00 会看成凌晨 5 点；改用 24 小时制下拉。
       h('select', {
@@ -68,7 +69,7 @@ export function createFields(React) {
       }, MINUTES.map((value) => h('option', { key: value, value }, value))),
       h('span', { className: 'fdr-hint' }, '到点自动发送'),
       h('span', { className: 'fdr-next' },
-        '下次发送 ' + formatTime(data.deadlineAt) +
+        '下次发送 ' + formatTime(data.deadlineAt, data.savedTimezone) +
         (data.sentToday ? ' · 今日已发' : (data.draftReady ? ' · 草稿已就绪' : ''))
       )
     )

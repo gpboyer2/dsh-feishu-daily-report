@@ -8,7 +8,7 @@
 ![Node.js](https://img.shields.io/badge/Node.js-22%2B-339933?style=flat-square&logo=node.js&logoColor=white)
 ![JavaScript](https://img.shields.io/badge/JavaScript-ESM-F7DF1E?style=flat-square&logo=javascript&logoColor=black)
 ![Cordis](https://img.shields.io/badge/Cordis-plugin-FF6B6B?style=flat-square)
-![tests](https://img.shields.io/badge/tests-150-brightgreen?style=flat-square)
+![tests](https://img.shields.io/badge/tests-179-brightgreen?style=flat-square)
 ![license](https://img.shields.io/badge/license-MIT-brightgreen?style=flat-square)
 
 一个 DeepSeek Harness（DSH）插件。它把「挑几个 Git 仓库 → 收集你本人的提交 → 按提示词组织日报 → 发到飞书机器人」做成一条定时流水线。你只定发送时间；插件提前把草稿生成好给你看、允许直接改全文，到点自动发出去。
@@ -19,7 +19,8 @@
 - 发送前 30 分钟：开一个新会话生成草稿，用 `ask_user_question` 弹卡片问你要不要改；选「直接发送」或填入改后的内容都行。
 - 草稿就绪时，设置页也显示可编辑文本框，能改完整篇再点「发送这份草稿」；点「预览提交」直接显示这份草稿，当天还没草稿才现场生成一份。
 - 到截止时间仍没发：插件用草稿兜底自动发；草稿没生成就现场生成再发。
-- 同一天只发一次：`sentDate` 加文件锁防止会话确认和兜底撞车时发两份。
+- 同一天只发一次：`sentDate` 加文件锁防止会话确认和兜底撞车时发两份；当天已发就把定时排到下一个业务日。
+- 一次性定时只有确认当天真的投递成功才关闭；只触发了生成会话或发送失败都保持启用。
 - Webhook 是自定义机器人地址，机器人配在哪就发到哪，没有「群」的概念。
 
 ## 与「到点直接发」的区别
@@ -61,33 +62,36 @@ dsh plugin --profile <你的profile> add link:$PWD/dsh-feishu-daily-report
 | 组织语言 | 模型按你的提示词写日报，脚本只负责取数和投递。 |
 | 先确认再发 | 会话弹卡片问「要不要修改」，选项和自由输入都支持。 |
 | 可视化编辑 | 设置页展示草稿全文，可直接改完点发送。 |
-| 定时兜底 | 到截止时间自动发，没草稿就现生成；`daily` 每天重复，`once` 发完自动关。 |
+| 定时兜底 | 到截止时间自动发，没草稿就现生成；`daily` 每天重复，`once` 只在当天有效：确认投递后关闭，到点未发就等当天，跨业务日仍未发也关闭。 |
 | 防重复 | 同一天最多一条；测试消息不占用当天名额。 |
 | 配置安全 | Webhook 只显示掩码，原文不进浏览器日志，也不进公开仓库。 |
 
 ## 配置
 
-配置在设置页改，落盘到插件目录的 `config.json`。公开仓库只带 `config.example.json`，首次运行会自动复制一份。提示词单独放 `prompt.txt`，配置里只留指针；默认文件缺失时从 `prompt.txt.example` 补一份。
+配置在设置页改，落盘到插件目录的 `config.json`。公开仓库只带 `config.example.json`，首次运行会自动复制一份。提示词单独放 `prompt.txt`，配置里只留指针；默认文件缺失时从 `prompt.txt.example` 补一份。设置页「日报来源」里没勾选的候选也来自 `config.example.json`，不在页面里另写一份。
+
+会话提示词已自包含「取数 → 写草稿 → 发送」的完整流程，不再依赖技能。`~/.dsh/skills` 里若还留着旧的 `cc-feishu-daily-report` 技能，可以删掉。
 
 | 配置 | 默认 | 说明 |
 | --- | --- | --- |
 | `webhook` | 空 | 飞书自定义机器人地址，必填。 |
 | `prompt` | `./prompt.txt` | 提示词正文，或指向提示词文件的路径（相对 `config.json` 所在目录）。设置页改的是文件内容。 |
-| `authors` | 见示例 | 本人 Git 作者名，支持多个别名。 |
-| `repositories` | 见示例 | 要统计的本地仓库绝对路径。 |
+| `authors` | 空 | 本人 Git 作者名，支持多个别名；留空时按各仓库的 `user.name` 统计。 |
+| `repositories` | 空 | 要统计的本地仓库绝对路径；示例不带任何仓库路径，装上后自己加。 |
 | `schedule.enabled` | `false` | 定时开关。 |
-| `schedule.mode` | `daily` | `daily` 每天，`once` 兜底后自动关闭。 |
-| `schedule.deadline` | `17:30` | 发送时间；草稿固定提前 30 分钟生成。 |
-| `schedule.timezone` | `Asia/Shanghai` | 时间解释时区。 |
+| `schedule.mode` | `daily` | `daily` 每天，`once` 确认投递成功后自动关闭。 |
+| `schedule.deadline` | `17:30` | 发送时间；草稿固定提前 30 分钟生成。旧配置里的 `time` 读时自动当成 `deadline`，保存后统一写回 `deadline`。 |
+| `schedule.timezone` | `Asia/Shanghai` | 业务时区：日报归属哪一天、几点到点、取数区间都按它算，与本机时区无关。 |
 
 ## 架构
 
 ```
-index.js              Host 装配入口：技能注册、定时器生命周期、路由注册
+index.js              Host 装配入口：按需技能注册、定时器生命周期、路由注册
 client.js             Web 单文件构建产物：保留宿主 ModuleLoader 加载方式
 utils/                按职责分组的公共工具：JSON、文件、HTTP、日期、CLI、进程、数组、DOM 等
+src/schedule.js       调度配置的唯一口径：默认值、time→deadline 迁移、业务日期与时区
 src/config.js         配置读取、首次生成、更新与字段校验
-src/state.js          Host 与发送脚本共用的状态读写、已发标记
+src/state.js          Host 与发送脚本共用的状态读写、跨进程锁、已发标记
 src/status.js         所有页面接口共用的权威状态快照
 src/draft.js          草稿路径、读取、写入、就绪判断
 src/report.js         会话触发、草稿发送、连接测试、提交取数
@@ -97,10 +101,9 @@ src/routes.js         设置页 API 及统一错误边界
 src/collect.js        Git 提交解析与跨仓库取数
 src/feishu.js         卡片组装、Webhook 投递与回执校验
 src/client/           Web 源码：装配、页面、组件、请求、hooks、模型、样式
-scripts/collect.mjs   取数 CLI：参数、结果输出与本地快照
+scripts/collect.mjs   取数 CLI：参数、结果输出与私有目录快照
 scripts/send.mjs      发送 CLI：输入、同日幂等/文件锁、调用卡片投递
-src/skill.js          技能提供者：SKILL.md 随插件分发，不依赖 ~/.dsh/skills
-SKILL.md              技能本体：取数 → 组织语言 → 发送的流程约定
+src/skill.js          可选技能提供者：仓库里没有 SKILL.md 时不注册
 test/                 工具、业务、客户端与 Host 回归；Webhook 用本地回环 mock
 ```
 
@@ -116,12 +119,13 @@ test/                 工具、业务、客户端与 Host 回归；Webhook 用�
 
 - `utils/error.js`：异常消息与子进程诊断；是否截断、展示什么业务前缀由调用方决定。
 - `utils/object.js`：自有字段白名单复制，保留空值和假值；业务字段名单留在模型/配置模块。
-- `utils/time.js`：时钟解析、时区校验和时间格式化；发送默认值与两阶段策略不下沉到工具层。
+- `utils/time.js`：时钟解析、时区校验、业务日期校验、按指定时区换算绝对时刻；发送时刻的默认值与草稿提前量属于业务，留在 `src/schedule.js` 与调度器里。
+- `utils/array.js`：列表切换与去重、从多个候选里取首个通过校验的值；业务字段名单与业务默认值留在调用方。
 - `utils/http.js`：JSON 传输、超时与取消组合、通用响应断言；各接口的字段契约和超时文案留在 API 层。
 - `utils/react.js`：宿主注入 React 的动作互斥与自动高度 hooks，不打包 React；`src/client/hooks.js` 仅保留兼容转发。
 - 草稿与预览共用 `ReportTextEditor` 布局，发送、重读、存草稿等动作仍由各自组件和页面决定。
 
-构建测试会检查工具层不反向依赖业务层、浏览器不引入 Node 工具或 React 包，以及旧引用路径与公共实现完全一致。本次审查发现但暂不修改的问题记录在 [ISSUES.md](ISSUES.md)。
+构建测试会检查工具层不反向依赖业务层、浏览器不引入 Node 工具或 React 包，以及旧引用路径与公共实现完全一致。本次整理发现但暂不修改的问题记录在 [ISSUES.md](ISSUES.md)。
 
 ## 开发与测试
 
@@ -133,13 +137,18 @@ npm test
 
 改 Web 页面或浏览器公共工具后，编辑 `src/client/` 或对应 `utils/`，再运行 `npm run build` 更新 `client.js`，不要直接修改构建产物。esbuild 只作为开发依赖；运行时仍使用宿主提供的 React，不引入新的运行时依赖。
 
-150 项回归（含参数化子测试）覆盖 Host 七条路由、配置与错误边界、JSON null/非 JSON/假值请求体、完整状态回填、并发发送文件锁及定时器重排和销毁。客户端使用真实 React/ReactDOM（StrictMode）、React Testing Library、user-event 与 jsdom，覆盖互斥操作、迟到响应、卸载、未保存编辑保护及清空预览。完整业务测试贯穿「保存 → 预览 → 编辑存草稿 → 编辑发送 → 状态刷新 → 已发后测试连接」，使用实际 Host 路由、真实发送子进程和本地回环 Webhook；会话模型仅用确定性测试替身，不依赖生产 Webhook 或本机真实 `config.json`。测试同时检查 `client.js` 与模块化源码构建结果完全一致。
+179 项回归（含参数化子测试）覆盖 Host 七条路由、配置与错误边界、JSON null/非 JSON/假值请求体、完整状态回填、并发发送文件锁及定时器重排和销毁。客户端使用真实 React/ReactDOM（StrictMode）、React Testing Library、user-event 与 jsdom，覆盖互斥操作、迟到响应、卸载、未保存编辑保护及清空预览。完整业务测试贯穿「保存 → 预览 → 编辑存草稿 → 编辑发送 → 状态刷新 → 已发后测试连接」，使用实际 Host 路由、真实发送子进程和本地回环 Webhook；会话模型仅用确定性测试替身，不依赖生产 Webhook 或本机真实 `config.json`。测试同时检查 `client.js` 与模块化源码构建结果完全一致。
 
 测试开发环境要求 Node.js 22.13+（jsdom 29 的兼容范围）；插件运行时仍支持 Node.js 22+，不增加生产依赖。
 
 ### 状态与交互约定
 
 - `src/status.js` 提供唯一的服务端页面快照；保存、草稿变更和发送回执与 `/state` 使用相同字段。
+- 业务日期只有一个口径：配置时区决定日报归属哪天、几点到点、取数区间到哪。草稿与预览的写入必须带业务日期，跨日的内容发不出去；日期未知时页面照常可用，只禁用草稿与预览的写入动作。
+- 调度配置只有一个口径：`src/schedule.js` 负责默认值与 `time`→`deadline` 迁移，读路径遇坏字段回退、写路径遇坏字段拒绝落盘。
+- 配置先校验后落盘：任何字段不合法时，`config.json` 与提示词文件都保持原样。
+- 状态与配置都是原子写（临时文件 + 刷盘 + 改名），状态读—合并—写在跨进程锁内完成；锁只删自己那把，持锁进程崩溃会被下一个进程接管；状态文件损坏或字段类型不对时读取直接失败，不会退回默认值把已发标记抹掉。
+- 发送脚本只发当天的日报；补发历史日期要显式加 `--force`。卡片已经投递但写入已发标记失败时，脚本如实报告「已投递未标记」，调用方不会重发。
 - 通用 action hook 只负责互斥、生命周期和反馈，页面业务 hook 区分已保存状态与本地未保存编辑。动作成功先回填回执，再刷新权威状态；刷新失败明确提示不要重复提交。
 - 所有共享状态动作串行执行，包括草稿重读与目录选择，锁覆盖刷新阶段；卸载后不再回填。
 - 页面每 15 秒以及重新获得焦点时刷新后台状态，不覆盖未保存配置和草稿。`sentToday` 由服务端按配置时区判断，而非仅检查历史 `sentDate` 是否存在。
@@ -147,7 +156,7 @@ npm test
 
 ## 安全
 
-Webhook 是能往你群里发消息的凭据。仓库里只放 `config.example.json`（`webhook` 为空），真实 `config.json` 被 `.gitignore` 排除；浏览器只拿到掩码。不要把填好的 `config.json` 提交或贴到公开地方。
+Webhook 是能往你群里发消息的凭据。仓库里只放 `config.example.json`（`webhook` 为空），真实 `config.json` 被 `.gitignore` 排除；浏览器只拿到掩码。配置、状态、草稿、预览与取数快照都落在私有目录，文件权限 0600、目录 0700，不会落到世界可读的 `/tmp`。不要把填好的 `config.json` 提交或贴到公开地方。
 
 ## License
 

@@ -16,9 +16,7 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__ && typeof window.__
       return {
         inject: ['slots'],
         apply: function (ctx) {
-          // 目录选择在桌面端走宿主 preload 桥，与宿主侧边栏「打开文件夹」同一条路：
-          // 弹的是挂在主窗口上的系统 sheet。uiWorkspace.pickDirectory 在 macOS 上落到
-          // host 进程的 JXA NSOpenPanel（无父窗口、后台进程拉起），面板点不动。
+          // 目录选择走宿主 preload 桥（与侧边栏「打开文件夹」同一条路）；uiWorkspace.pickDirectory 在 macOS 上落到无父窗口的 JXA 面板，点不动。
           const pickDirectory = function () {
             const desktop = globalThis.__DSH_DIRECTORY_PICKER__
             if (desktop && typeof desktop.pick === 'function') return desktop.pick()
