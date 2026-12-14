@@ -10,7 +10,7 @@ import { initialData, configBody, formatPreview } from '../src/client/model.js'
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'fdr-modules-'))
 process.env.CC_DR_CONFIG = path.join(tmp, 'config.json')
 process.env.CC_DR_STATE_DIR = path.join(tmp, 'state')
-const { readConfig, readHostConfig, writeConfig, configPatch } = await import('../src/config.js')
+const { readConfig, readHostConfig, writeConfig, configPatch, resolvePrompt, promptFilePath } = await import('../src/config.js')
 const { readState, writeState, markSent } = await import('../src/state.js')
 const { readDraft, writeDraft, draftReady } = await import('../src/draft.js')
 const { previewPath, waitForPreview } = await import('../src/preview.js')
@@ -37,7 +37,27 @@ test('configuration separates CLI strict reads from Host seeding and limits edit
   assert.equal(writeConfig(patch).webhook, 'https://example.test/abcdefghijkl')
   assert.throws(() => configPatch({ schedule: { mode: 'invalid' } }), /定时模式/)
   assert.throws(() => configPatch({ schedule: { deadline: 'bad' } }), /HH:mm/)
-  assert.throws(() => configPatch({ schedule: { askAheadMinutes: 0 } }), /提前询问分钟数/)
+  // 提前量已下线：旧设置页或旧配置带来的字段直接丢弃，草稿固定提前 30 分钟生成。
+  assert.equal(configPatch({ schedule: { mode: 'daily', askAheadMinutes: 0 } }).schedule.askAheadMinutes, undefined)
+})
+
+test('提示词既可以是正文也可以是文件路径，默认文件缺失时从随包示例补一份', () => {
+  const file = path.join(tmp, 'prompt.txt')
+  fs.rmSync(file, { force: true })
+  assert.equal(promptFilePath('直接写在配置里的提示词'), null, '正文不该被当成路径')
+  assert.equal(resolvePrompt({ prompt: '直接写在配置里的提示词' }), '直接写在配置里的提示词')
+
+  const seeded = resolvePrompt({ prompt: './prompt.txt' })
+  assert.ok(fs.existsSync(file), '默认提示词文件缺失时应从示例复制')
+  assert.match(seeded, /生成今日工作日报/)
+
+  writeConfig({ prompt: './prompt.txt' })
+  const patch = configPatch({ prompt: '改过的提示词' })
+  assert.equal(patch.prompt, undefined, '配置里只留指针，正文写回文件')
+  assert.equal(fs.readFileSync(file, 'utf8'), '改过的提示词')
+  assert.equal(resolvePrompt(readHostConfig()), '改过的提示词')
+
+  assert.throws(() => resolvePrompt({ prompt: './missing-prompt.md' }), /提示词文件不存在/, '指向缺失文件要报错，不能静默用空提示词')
 })
 
 test('Host and sender share state while preview remains separate from editable drafts', async () => {
@@ -73,9 +93,85 @@ test('client model emits only configuration fields and keeps preview to the repo
   assert.notEqual(initialData().schedule, initialData().schedule)
 })
 
+test('invalid Feishu receipts never become successful deliveries', async (t) => {
+  const stub = t.mock.method(globalThis, 'fetch', async () => new Response('{}'))
+  for (const text of ['null', '', 'not-json', '[]', '{}', '{"code":null}', '{"code":false}', '{"code":""}', '{"code":{}}']) {
+    await t.test(JSON.stringify(text), async () => {
+      stub.mock.mockImplementation(async () => new Response(text))
+      await assert.rejects(postReportCard('http://test.invalid/hook', '标题', '正文'), /JSON|状态码/)
+    })
+  }
+  stub.mock.mockImplementation(async () => new Response('null', { status: 500 }))
+  await assert.rejects(postReportCard('http://test.invalid/hook', '标题', '正文'), /HTTP 500/)
+})
+
+async function flush() { for (let i = 0; i < 16; ++i) await Promise.resolve() }
+function deferred() {
+  let resolve
+  const promise = new Promise((yes) => { resolve = yes })
+  return { promise, resolve }
+}
+
+test('询问回调跨 await 后保留发送脚本刚写入的 sentDate', async (t) => {
+  const { createScheduler } = await import('../src/scheduler.js')
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: new Date(2026, 11, 20, 12).getTime() })
+  writeState({})
+  writeConfig({ schedule: { enabled: true, mode: 'daily', deadline: '12:02' } })
+  const waiting = deferred()
+  let prompts = 0
+  const scheduler = createScheduler({ get: () => ({ create: async () => ({ sessionId: 'review' }), rename: async () => {}, prompt: async () => { ++prompts; await waiting.promise } }) })
+  scheduler.scheduleAll()
+  t.mock.timers.tick(1000)
+  await flush()
+  assert.equal(prompts, 1)
+  markSent('2026-12-20')
+  waiting.resolve(); await flush()
+  assert.equal(readState().sentDate, '2026-12-20')
+  assert.equal(readState().lastResult, 'review-started')
+  assert.equal(readState().nextRunAt, null)
+  scheduler.dispose()
+})
+
+test('重新保存关闭定时时，旧在途询问不能覆盖最新状态', async (t) => {
+  const { createScheduler } = await import('../src/scheduler.js')
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: new Date(2026, 11, 21, 12).getTime() })
+  writeState({})
+  writeConfig({ schedule: { enabled: true, mode: 'daily', deadline: '12:02' } })
+  const waiting = deferred()
+  const scheduler = createScheduler({ get: () => ({ create: async () => ({ sessionId: 'old' }), rename: async () => {}, prompt: () => waiting.promise }) })
+  scheduler.scheduleAll(); t.mock.timers.tick(1000); await flush()
+  writeConfig({ schedule: { enabled: false, mode: 'daily', deadline: '12:02' } })
+  scheduler.scheduleAll()
+  writeState({ ...readState(), lastResult: 'new-state' })
+  waiting.resolve(); await flush()
+  assert.equal(readState().lastResult, 'new-state')
+  assert.equal(readState().deadlineAt, null)
+  scheduler.dispose()
+})
+
+test('销毁发生在兜底会话等待期间，完成后不能重新启动定时器', async (t) => {
+  const { createScheduler } = await import('../src/scheduler.js')
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: new Date(2026, 11, 22, 12).getTime() })
+  writeState({})
+  writeConfig({ schedule: { enabled: true, mode: 'once', deadline: '12:02' } })
+  const waiting = deferred()
+  let prompts = 0
+  const scheduler = createScheduler({ get: () => ({ create: async () => ({ sessionId: 'session' }), rename: async () => {}, prompt: async (request) => {
+    ++prompts
+    if (request.content[0].text.includes('兜底：')) await waiting.promise
+  } }) })
+  scheduler.scheduleAll(); t.mock.timers.tick(120000); await flush()
+  assert.equal(prompts, 2)
+  scheduler.dispose()
+  waiting.resolve(); await flush()
+  t.mock.timers.tick(86400000); await flush()
+  assert.equal(prompts, 2)
+  assert.equal(readHostConfig().schedule.enabled, true, '销毁后的旧回调不能改配置')
+})
+
 test('plugin owns scheduler cleanup and does not trigger sessions after disposal', (t) => {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: new Date(2026, 11, 14, 12).getTime() })
-  writeConfig({ schedule: { enabled: true, mode: 'daily', deadline: '17:30', askAheadMinutes: 30 } })
+  writeConfig({ schedule: { enabled: true, mode: 'daily', deadline: '17:30' } })
   const cleanups = []
   let prompts = 0
   const ctx = {

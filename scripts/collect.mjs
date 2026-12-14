@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /** 取数 CLI：只收集提交，不生成日报、不发送消息。 */
-import fs from 'node:fs'
+import { writeJson } from '../utils/file.js'
 import { arg, emit } from '../utils/cli.js'
 import { dateInTimezone } from '../utils/time.js'
 import { readConfig } from '../src/config.js'
@@ -13,5 +13,5 @@ const until = arg('until', null)
 const result = collectRepositories(config, { date, since, until })
 emit(result)
 const dump = `/tmp/cc-feishu-daily-report-${date}.json`
-fs.writeFileSync(dump, JSON.stringify(result, null, 2), 'utf8')
+writeJson(dump, result)
 process.stderr.write(`dump: ${dump}\n`)

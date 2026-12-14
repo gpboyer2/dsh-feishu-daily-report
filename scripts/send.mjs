@@ -9,6 +9,7 @@
  */
 import fs from 'node:fs'
 import path from 'node:path'
+import { randomUUID } from 'node:crypto'
 import { arg, emit, readStdin } from '../utils/cli.js'
 import { dateInTimezone } from '../utils/time.js'
 import { sleep } from '../utils/async.js'
@@ -31,19 +32,19 @@ if (textFile) {
 text = text.trim()
 if (!text) throw new Error('日报内容为空，拒绝发送')
 
-const date = arg('date', dateInTimezone())
+const date = arg('date', dateInTimezone(config.schedule?.timezone))
 const title = arg('title', `📮 今日工作日报 · ${date}`)
 const force = process.argv.includes('--force')
 const noMark = process.argv.includes('--no-mark')
 
 // 同一天只发一次：定时兜底与会话里用户确认可能同时到位，幂等防止发两份。
-if (!force && readState().sentDate === date) {
+if (!force && !noMark && readState().sentDate === date) {
   emit({ ok: false, reason: 'already-sent', date })
   process.exit(0)
 }
 
 // 文件锁：两个进程同一秒抢发时，只让一个真正 POST。
-const lockPath = path.join(STATE_DIR, `send-${date}.lock`)
+const lockPath = path.join(STATE_DIR, noMark ? `test-${randomUUID()}.lock` : `send-${date}.lock`)
 let lockFd = null
 try {
   fs.mkdirSync(STATE_DIR, { recursive: true, mode: 0o700 })
@@ -71,9 +72,13 @@ try {
 }
 
 try {
-  const receipt = await postReportCard(webhook, title, text)
-  if (!noMark) markSent(date)
-  emit({ ok: true, ...receipt, chars: text.length, date, marked: !noMark })
+  if (!force && !noMark && readState().sentDate === date) {
+    emit({ ok: false, reason: 'already-sent', date })
+  } else {
+    const receipt = await postReportCard(webhook, title, text)
+    if (!noMark) markSent(date)
+    emit({ ok: true, ...receipt, chars: text.length, date, marked: !noMark })
+  }
 } finally {
   try { if (lockFd !== null) fs.closeSync(lockFd) } catch { /* ignore */ }
   try { fs.unlinkSync(lockPath) } catch { /* ignore */ }

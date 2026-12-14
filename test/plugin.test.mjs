@@ -29,7 +29,7 @@ await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
 const port = server.address().port
 
 const original = JSON.parse(fs.readFileSync(path.join(ROOT, 'config.example.json'), 'utf8'))
-fs.writeFileSync(configPath, JSON.stringify({ ...original, webhook: `http://127.0.0.1:${port}/hook`, schedule: { enabled: false, mode: 'daily', time: '17:00', deadline: '17:30', askAheadMinutes: 30 } }, null, 2))
+fs.writeFileSync(configPath, JSON.stringify({ ...original, webhook: `http://127.0.0.1:${port}/hook`, schedule: { enabled: false, mode: 'daily', time: '17:00', deadline: '17:30' } }, null, 2))
 process.env.CC_DR_CONFIG = configPath
 process.env.CC_DR_STATE_DIR = stateDir
 // 本地 mock webhook 不能被环境代理劫持，真实生产不受影响。
@@ -67,7 +67,7 @@ async function call(name, method = 'GET', body) {
   const route = routes.get(`/api/feishu-daily-report/${name}`)
   assert.ok(route, `route ${name} should be registered`)
   const init = { method }
-  if (body) {
+  if (body !== undefined) {
     init.headers = { 'content-type': 'application/json' }
     init.body = JSON.stringify(body)
   }
@@ -103,9 +103,10 @@ test('state masks webhook and exposes config', async () => {
   assert.equal(data.webhookSet, true)
   assert.ok(data.webhookMasked.includes('…') || data.webhookMasked.endsWith('****'), 'webhook 必须掩码')
   assert.equal(data.repositories.length, 4)
+  assert.match(data.prompt, /生成今日工作日报/, '设置页拿到的应是提示词正文，不是文件路径')
   assert.equal(data.schedule.enabled, false)
   assert.equal(data.schedule.deadline, '17:30')
-  assert.equal(data.schedule.askAheadMinutes, 30)
+  assert.equal(data.schedule.askAheadMinutes, undefined, '提前量不应再出现在状态里')
 })
 
 test('config route persists prompt and schedule', async () => {
@@ -114,11 +115,16 @@ test('config route persists prompt and schedule', async () => {
     schedule: { enabled: false, mode: 'once', deadline: '09:05', askAheadMinutes: 45 },
   })
   assert.equal(res.status, 200)
+  const receipt = await res.json()
+  assert.equal(receipt.deadlineAt, null)
+  assert.equal(receipt.nextRunAt, null)
+  assert.equal(receipt.webhookSet, true)
   const saved = JSON.parse(fs.readFileSync(configPath, 'utf8'))
-  assert.equal(saved.prompt, '测试提示词')
+  assert.equal(saved.prompt, './prompt.txt', '配置里只留提示词文件的指针')
+  assert.equal(fs.readFileSync(path.join(tmp, 'prompt.txt'), 'utf8'), '测试提示词', '设置页改的是提示词文件内容')
   assert.equal(saved.schedule.mode, 'once')
   assert.equal(saved.schedule.deadline, '09:05')
-  assert.equal(saved.schedule.askAheadMinutes, 45)
+  assert.equal(saved.schedule.askAheadMinutes, undefined, '旧页面带来的提前量应被丢弃')
 })
 
 test('preview returns the report body without sending', async () => {
@@ -151,7 +157,12 @@ test('draft can be edited from the settings page and sent', async () => {
   const before = received.length
   const sent = await call('draft/send', 'POST', { text: '用户改好的日报\n' })
   assert.equal(sent.status, 200)
-  assert.equal((await sent.json()).result.ok, true)
+  const receipt = await sent.json()
+  assert.equal(receipt.result.ok, true)
+  assert.equal(receipt.sentToday, true)
+  assert.equal(receipt.draftReady, true)
+  const current = await (await call('state')).json()
+  assert.equal(receipt.sentDate, current.sentDate)
   assert.equal(received.length, before + 1)
   assert.match(received[received.length - 1].body.card.elements[0].text.content, /用户改好的日报/)
 })
@@ -183,6 +194,8 @@ test('review prompt asks the user before sending', async () => {
   assert.match(text, /日期：2026-12-11/)
   assert.match(text, /draft-2026-12-11\.md/)
   assert.match(text, /不要发送/)
+  assert.match(text, /日报提示词（格式、文风、条数一律以它为准）/, '会话里应直接带上提示词正文')
+  assert.match(text, /测试提示词|生成今日工作日报/, '带上的是提示词文件的内容')
 })
 
 test('fallback sends an existing draft and marks the date', async () => {
@@ -212,6 +225,9 @@ test('same date sends once; no-mark never consumes the slot', async () => {
   assert.equal(testSend.marked, false)
   const realSend = await sendViaCli('2026-12-12')
   assert.equal(realSend.ok, true)
+  const afterSent = await sendViaCli('2026-12-12', ['--no-mark'])
+  assert.equal(afterSent.ok, true, '当天已发日报后仍能测试 Webhook')
+  assert.equal(afterSent.marked, false)
 })
 
 test('concurrent CLI sends preserve the single-delivery file lock', async () => {
@@ -230,6 +246,53 @@ test('config routes preserve JSON and validation error boundaries', async () => 
   const invalid = await call('config', 'POST', { schedule: { mode: 'bad' } })
   assert.equal(invalid.status, 400)
   assert.match((await invalid.json()).error, /定时模式/)
+})
+
+test('各对象路由拒绝 JSON null/数组/标量，返回可读错误而不是 TypeError', async (t) => {
+  for (const name of ['config', 'draft', 'draft/send']) {
+    for (const body of [null, false, 0, '', []]) {
+      await t.test(name + JSON.stringify(body), async () => {
+        const res = await call(name, 'POST', body)
+        assert.equal(res.status, 400)
+        const error = (await res.json()).error
+        assert.match(error, /请求体必须是 JSON 对象/)
+        assert.doesNotMatch(error, /Cannot read|TypeError/)
+      })
+    }
+  }
+})
+
+test('空白发送不偷偷使用旧草稿，也不覆盖现有草稿', async () => {
+  const before = received.length
+  const previous = await (await call('draft')).json()
+  for (const text of ['', '  ', null, 0]) {
+    const res = await call('draft/send', 'POST', { text })
+    assert.equal(res.status, 400)
+    assert.match((await res.json()).error, /拒绝发送/)
+  }
+  assert.equal(received.length, before)
+  assert.equal((await (await call('draft')).json()).text, previous.text)
+})
+
+test('历史发送日期不会被快照标成今日已发，定时时间对所有操作回执一致', async () => {
+  const { writeState } = await import('../src/state.js')
+  writeState({ sentDate: '1999-01-01' })
+  const snapshot = await (await call('state')).json()
+  assert.equal(snapshot.sentDate, '1999-01-01')
+  assert.equal(snapshot.sentToday, false)
+  const receipt = await (await call('config', 'POST', { schedule: { enabled: false } })).json()
+  assert.equal(receipt.sentToday, false)
+  assert.equal(receipt.deadlineAt, null)
+  assert.equal(receipt.nextRunAt, null)
+})
+
+test('非法配置时钟和类型不落盘', async () => {
+  const originalText = fs.readFileSync(configPath, 'utf8')
+  for (const body of [{ schedule: [] }, { schedule: { enabled: 'true' } }, { schedule: { deadline: '24:00' } }, { schedule: { timezone: 'Invalid/Zone' } }, { repositories: [{}] }]) {
+    const res = await call('config', 'POST', body)
+    assert.equal(res.status, 400)
+    assert.equal(fs.readFileSync(configPath, 'utf8'), originalText)
+  }
 })
 
 test('missing config is seeded from config.example.json', async () => {
