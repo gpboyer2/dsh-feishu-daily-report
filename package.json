@@ -29,6 +29,18 @@
       "immediately": true
     }
   },
-  "keywords": ["deepseek-harness", "dsh-plugin", "feishu", "webhook", "daily-report", "skill"],
-  "engines": { "node": ">=22" }
+  "keywords": [
+    "deepseek-harness",
+    "dsh-plugin",
+    "feishu",
+    "webhook",
+    "daily-report",
+    "skill"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  }
 }

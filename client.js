@@ -55,6 +55,7 @@
     '.fdr-pre{font-size:10.5px;line-height:1.45;white-space:pre-wrap;word-break:break-all;max-height:120px;overflow:auto;border:1px solid var(--dsw-alias-border-l1);border-radius:7px;padding:8px;background:var(--dsw-alias-bg-base);margin:0;}',
     '.fdr-draft{display:flex;flex-direction:column;gap:8px;border-top:1px solid var(--dsw-alias-border-l1);padding-top:12px;}',
     '.fdr-draft-text{min-height:120px;}',
+    '.fdr-preview{font-size:12px;line-height:1.65;white-space:pre-wrap;word-break:break-word;max-height:280px;overflow:auto;border:1px solid var(--dsw-alias-border-l1);border-radius:8px;padding:10px 12px;background:var(--dsw-alias-bg-base);margin:0;color:var(--dsw-alias-label-primary);font-family:inherit;}',
   ].join('\n');
 
   async function api(path, options) {
@@ -121,8 +122,8 @@
         setData(function (prev) { return Object.assign({}, prev, next); });
       }
 
-      async function run(key, fn, okText) {
-        setBusy(key); setStatus('');
+      async function run(key, fn, okText, busyText) {
+        setBusy(key); setStatus(busyText || '');
         try {
           var result = await fn();
           setStatus(okText || '完成');
@@ -255,12 +256,14 @@
             h('button', {
               type: 'button', className: 'fdr-btn fdr-btn-ghost', disabled: busy === 'preview',
               onClick: function () {
-                run('preview', function () { return api('/preview', { method: 'POST', body: {} }); }, '').then(function (r) {
+                run('preview', function () { return api('/preview', { method: 'POST', body: {} }); },
+                  '预览已生成（未发送）', '正在收集提交并生成日报文案，约 20–60 秒…').then(function (r) {
                   if (!r) return;
-                  var repos = (r.data && r.data.repositories) || [];
-                  setPreview(repos.map(function (repo) {
+                  var repos = r.repositories || [];
+                  var stats = repos.map(function (repo) {
                     return (repo.name || '?') + '：' + ((repo.commits || []).length) + ' 条' + (repo.error ? '（' + repo.error + '）' : '');
-                  }).join('\n'));
+                  }).join('\n');
+                  setPreview((r.text || '').trim() + (stats ? '\n\n——\n' + stats : ''));
                 });
               },
             }, '预览提交'),
@@ -288,7 +291,11 @@
             )
           ) : null,
           status ? h('div', { className: 'fdr-hint', style: { color: status.indexOf('失败') === 0 ? '#d92d20' : 'var(--dsw-alias-state-success-primary,#17803d)' } }, status) : null,
-          preview ? h('pre', { className: 'fdr-hint', style: { whiteSpace: 'pre-wrap', margin: 0 } }, preview) : null
+          preview ? h('div', { className: 'fdr-draft' },
+            h('div', { className: 'fdr-label' }, '日报预览',
+              h('span', { className: 'fdr-hint' }, '这就是「立即生成并发送」会发出去的正文，现在还没有发送')),
+            h('pre', { className: 'fdr-preview' }, preview)
+          ) : null
         )
       );
     }

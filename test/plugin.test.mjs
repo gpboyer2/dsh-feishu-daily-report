@@ -39,8 +39,18 @@ const { apply, atTime, invokeReview, sendDraft } = await import('../index.js')
 
 const routes = new Map()
 const providers = []
+// 预览接口会开会话让模型写预览文件；测试里用假 controller 直接写文件模拟模型产出。
+const sessionController = {
+  create: async () => ({ sessionId: 'preview-session' }),
+  rename: async () => {},
+  prompt: async () => {
+    const date = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Shanghai' })
+    fs.mkdirSync(stateDir, { recursive: true })
+    fs.writeFileSync(path.join(stateDir, `preview-${date}.md`), '今日完成：把预览接口改成返回日报正文。', 'utf8')
+  },
+}
 apply({
-  get: () => undefined,
+  get: (name) => (name === 'sessionController' ? sessionController : undefined),
   inject: (names, callback) => {
     if (names.includes('skills')) {
       callback({ skills: { registerProvider: (factory) => providers.push(factory) } })
@@ -111,11 +121,12 @@ test('config route persists prompt and schedule', async () => {
   assert.equal(saved.schedule.askAheadMinutes, 45)
 })
 
-test('preview collects commits without sending', async () => {
+test('preview returns the report body without sending', async () => {
   const res = await call('preview', 'POST', {})
   assert.equal(res.status, 200)
   const data = await res.json()
-  assert.equal(data.data.repositories.length, 4)
+  assert.equal(data.repositories.length, 4)
+  assert.match(data.text, /把预览接口改成返回日报正文/)
   assert.equal(received.length, 0, 'preview must not POST to webhook')
 })
 

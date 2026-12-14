@@ -95,6 +95,11 @@ function draftPath(date) {
   return path.join(PLUGIN_STATE_DIR, `draft-${date}.md`)
 }
 
+/** 预览用临时文件：与草稿分开，点预览不会覆盖用户改好的草稿。 */
+function previewPath(date) {
+  return path.join(PLUGIN_STATE_DIR, `preview-${date}.md`)
+}
+
 /** 当天 HH:mm 的绝对时间；已过去就顺延到明天。 */
 export function atTime(hhmm, from = Date.now()) {
   const match = /^(\d{1,2}):(\d{2})$/.exec(String(hhmm || '').trim())
@@ -188,9 +193,47 @@ async function previewCollect() {
   return JSON.parse(stdout.trim())
 }
 
+/** 只生成日报文案、不发送：让用户在设置页先看到「到底会发出去什么」。 */
+export function invokePreview(ctx, config, date) {
+  const file = previewPath(date)
+  try { fs.unlinkSync(file) } catch { /* 没有旧预览文件 */ }
+  const prompt = [
+    '调用技能 cc-feishu-daily-report，只生成日报预览，不要发送、不要弹窗、不要写草稿文件。',
+    `配置文件：${CONFIG_PATH}`,
+    `日期：${date}`,
+    '1. 用 collect 收集配置中仓库当日提交（只统计本人的提交）。',
+    `2. 按配置里的提示词把提交组织成日报正文，写入 ${file}。文件里只放正文，不要标题、不要解释、不要清单符号。`,
+    '3. 若所有仓库都没有提交，就在文件里写一行「今天没有提交」。',
+    '4. 写完后回复一句话即可，不要重复正文。',
+  ].join('\n')
+  return newSession(ctx, `飞书日报预览 · ${date}`, prompt)
+}
+
+/** 等预览文件写稳（内容非空且 1.6 秒内不再变化），最多等 timeoutMs。 */
+async function waitForPreview(date, timeoutMs = 150000) {
+  const file = previewPath(date)
+  const started = Date.now()
+  let last = ''
+  let stableSince = 0
+  while (Date.now() - started < timeoutMs) {
+    await new Promise((resolve) => setTimeout(resolve, 800))
+    if (!fs.existsSync(file)) continue
+    const text = fs.readFileSync(file, 'utf8')
+    if (!text.trim()) continue
+    if (text !== last) {
+      last = text
+      stableSince = Date.now()
+      continue
+    }
+    if (Date.now() - stableSince > 1600) return text
+  }
+  throw new Error('生成预览超时（150 秒），请看新会话里的进展，或稍后重试')
+}
+
 export function apply(ctx) {
   let askTimer = null
   let deadlineTimer = null
+  let previewRunning = false
 
   if (typeof ctx.inject === 'function') {
     try {
@@ -351,7 +394,20 @@ export function apply(ctx) {
     {
       path: `${API}/preview`,
       methods: ['POST'],
-      handler: async () => json({ ok: true, data: await previewCollect() }),
+      handler: async () => {
+        if (previewRunning) throw new Error('上一份预览还在生成，请稍候')
+        previewRunning = true
+        try {
+          const config = readConfig()
+          const date = today(config)
+          const stats = await previewCollect()
+          invokePreview(ctx, config, date)
+          const text = await waitForPreview(date)
+          return json({ ok: true, date, text, repositories: stats.repositories || [] })
+        } finally {
+          previewRunning = false
+        }
+      },
     },
     {
       path: `${API}/draft`,

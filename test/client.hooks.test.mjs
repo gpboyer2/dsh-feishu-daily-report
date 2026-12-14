@@ -114,7 +114,7 @@ globalThis.fetch = async (url, init) => {
   if (path === '/state') return jsonResponse(STATE)
   if (path === '/config') return jsonResponse({ ok: true, webhookMasked: 'masked-after-save', nextRunAt: null })
   if (path === '/test') return jsonResponse({ ok: true })
-  if (path === '/preview') return jsonResponse({ data: { repositories: [{ name: 'software-factory', commits: [1, 2] }] } })
+  if (path === '/preview') return jsonResponse({ ok: true, text: '今天补齐了预览接口，现在能看到会发出去的日报正文。', repositories: [{ name: 'software-factory', commits: [1, 2] }] })
   if (path === '/now') return jsonResponse({ ok: true })
   if (path === '/draft') return jsonResponse({ ready: false, text: '' })
   return jsonResponse({ error: 'not found' }, 404)
@@ -163,7 +163,7 @@ test('点击「测试 Webhook」有状态反馈', async () => {
   assert.ok(calls.some((c) => c.path === '/test' && c.method === 'POST'))
 })
 
-test('点击「预览提交」把仓库提交数显示出来', async () => {
+test('点击「预览提交」显示日报正文与仓库提交数', async () => {
   const mini = createMiniReact()
   const { Page } = internals.createComponents(mini.React)
   const renderPage = () => mini.render(Page)
@@ -174,6 +174,7 @@ test('点击「预览提交」把仓库提交数显示出来', async () => {
   assert.doesNotThrow(() => button.props.onClick())
 
   tree = await settle(renderPage, Page)
+  assert.match(textOf(tree), /今天补齐了预览接口/, '预览区应显示日报正文')
   assert.match(textOf(tree), /software-factory：2 条/)
 })
 
