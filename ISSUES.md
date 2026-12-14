@@ -1,0 +1,17 @@
+# 暂缓处理的问题
+
+按组件化、模块化思路整理公共函数时看到的问题。这里只登记，不在本轮改动。
+
+| 位置 | 现象 | 暂缓原因 |
+| --- | --- | --- |
+| `scripts/check-config-plumbing.mjs:21`、`utils/file.js:16` | 两个 `readJson`：检查器那份文件不存在返回 `null`、解析失败带文件名报错；工具那份缺文件时按 fallback 处理。 | 语义不同，统一会改变提交门禁判定，需要单独对比门禁输出。 |
+| `scripts/check-utils/common.mjs:33`、`.github/guard/guard.mjs:6`、`utils/process.js:14` | 三处 git 包装：cwd、`core.quotePath`、`maxBuffer`、超时与 trim 口径互不相同。 | CI 守卫依赖现有行为，合并后要在 PR 环境实测，本轮不动。 |
+| `src/config.js:123` | 提示词先写文件、配置写失败回滚时，原文件不存在会被写成空文件，而不是恢复成「不存在」。 | 需要「删掉回滚」语义，涉及文件工具接口与用例，单独处理。 |
+| `scripts/send.mjs:63` | 卡片已投递但写已发标记失败时返回 `marked: false`；用户再点一次发送仍会再投一条。 | 先定业务口径：补标记还是禁止重发。本轮只如实回报，不改幂等规则。 |
+| `src/report.js:36` | 会话失败日志用 `appendFileSync` 追加，并发写可能交错。 | 只影响排查可读性，不影响发送，优先级低。 |
+| `scripts/check-utils/common.mjs:48`、`utils/file.js:74` | `readIfExists` 与 `readTextIfExists` 是同一行实现，分属检查器工具树与运行时工具树。 | 先决定是否允许检查器依赖运行时 `utils/`，再谈合并；两套依赖边界目前刻意分开。 |
+| `config.json:17-18` | 本机真实配置里 `time` 与 `deadline` 并存，`config.example.json` 已只留 `deadline`；门禁放行 legacy 键，读路径自动迁移。 | 清理未完成但不影响运行；改真实配置属于用户环境，本轮不动。 |
+| `src/client/hooks.js:2` | 仅重导出 `utils/react.js`，生产代码已直连工具，唯一引用是 `test/client.test.mjs:6` 的同一性断言。 | 删除会破测试入口，先记录死引用，待测试策略一并调整。 |
+| `src/client/index.js:6`、`package.json:3` | 构建号 `BUILD` 与包版本两处维护，当前一致但升级易漏。 | 需要定版本来源与打包注入方式，本轮不动。 |
+| `src/feishu.js:16` 与 `utils/http.js:4` | 卡片投递自带 fetch/超时/错误解析，与 `fetchJson` 传输层重叠。 | 飞书回执的 `code`/`StatusCode` 契约特殊，属有意分离，不机械合并。 |
+| `scripts/check-test-count.mjs:35`、`scripts/check-utils/common.mjs:14`、`scripts/check-file-length.mjs:25` | 三份近似的 `SKIP_DIRS` 清单，各自多几个专项目录。 | 有口径漂移风险，但改动会牵动多个门禁，单独处理。 |

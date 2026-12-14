@@ -58,8 +58,7 @@ if (deleted.length && !labels.includes('allow-deletions')) problems.push('删除
 // 4) PR 标题：Conventional Commits
 if (env.PR_TITLE && !TITLE_RE.test(env.PR_TITLE)) problems.push('PR 标题不合规：' + env.PR_TITLE);
 
-// 5) 多提交 PR 的标题不能照抄任一条 commit subject：squash 会拿它当最终 title
-// 注意：pull_request 检出的是合成 merge commit，统计 subject 必须排除 merge，否则单提交 PR 会被误判「照抄」
+// 5) 多提交 PR 的标题不能照抄任一条 commit subject（squash 拿它当最终 title）；统计要排除 merge，否则单提交 PR 会被误判
 const subjects = git('log', '--no-merges', '--format=%s', B + '..HEAD').trim().split('\n').filter(Boolean);
 if (subjects.length > 1 && env.PR_TITLE && subjects.includes(env.PR_TITLE.trim())) problems.push('PR 标题照抄了单条 commit：' + env.PR_TITLE + '（多提交 PR 请写覆盖全部改动的聚合标题）');
 

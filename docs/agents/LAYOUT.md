@@ -19,6 +19,7 @@ dsh-feishu-daily-report/
 ├── utils/                   纯函数工具
 ├── .gitignore
 ├── CONTRIBUTING.md
+├── ISSUES.md                 暂缓处理问题的台账
 ├── README.md
 ├── README.en.md
 ├── client.js                构建产物，入库供插件加载

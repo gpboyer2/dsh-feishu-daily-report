@@ -8,7 +8,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { parseAddedLines as parseDiffRecords } from './check-utils/diff-lines.mjs';
+import { addedLineNumbers } from './check-utils/diff-lines.mjs';
 import { REPO_ROOT, git, isMain, rel, stagedFiles, walkFiles } from './check-utils/common.mjs';
 import { codeView, commentFree, lineIndex, matchBrace, syntaxOfExt } from './check-utils/source-lexer.mjs';
 import {
@@ -239,11 +239,6 @@ const extOf = (file) => path.extname(file).slice(1).toLowerCase();
 const isVendored = (file) => file.split('/').includes('vendor');
 const isCodeFile = (file) => CODE_EXTS.has(extOf(file));
 
-/** 从 `git diff -U0` 里解出本次新增的行号集合。 */
-export function parseAddedLines(diffText) {
-  return new Set(parseDiffRecords(diffText).map(({ no }) => no));
-}
-
 /** 块被这次改动碰到：块内任意一行在新增集合里。 */
 export const isTouched = (block, added) => {
   for (let l = block.start; l <= block.end; l++) if (added.has(l)) return true;
@@ -286,7 +281,7 @@ export function checkStaged() {
 
   const violations = [];
   for (const file of files) {
-    const added = parseAddedLines(git(['diff', '--cached', '-U0', '--', file]));
+    const added = addedLineNumbers(git(['diff', '--cached', '-U0', '--', file]));
     if (added.size === 0) continue;
     let source;
     try { source = git(['show', `:${file}`]).split('\n'); } catch { continue; }
@@ -712,7 +707,7 @@ function findDelegatingWrappers(rawText, ext) {
 
 /** 本次暂存新增的行号集合 */
 function stagedAddedLines(file) {
-  return parseAddedLines(git(['diff', '--cached', '-U0', '--', file]));
+  return addedLineNumbers(git(['diff', '--cached', '-U0', '--', file]));
 }
 
 /** 从违规函数提取名字与委托目标，全仓把同名或委托到同目标的散落实现一并揪出 */

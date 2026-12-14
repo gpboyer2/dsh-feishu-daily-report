@@ -18,4 +18,9 @@ export function parseAddedLines(diffText) {
   return added;
 }
 
-export default { parseAddedLines };
+/** 只关心被改动的行号时共用这一份，不再各自手写 hunk 解析。 */
+export function addedLineNumbers(diffText) {
+  return new Set(parseAddedLines(diffText).map(({ no }) => no));
+}
+
+export default { parseAddedLines, addedLineNumbers };

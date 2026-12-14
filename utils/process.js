@@ -11,8 +11,9 @@ export async function runJsonScript(script, args = [], { timeout = 15000 } = {})
   return JSON.parse(stdout.trim())
 }
 
-export function git(cwd, args) {
+export function git(cwd, args, { env } = {}) {
   return execFileSync('git', args, {
     cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 15000,
+    ...(env ? { env: { ...process.env, ...env } } : {}),
   }).trim()
 }

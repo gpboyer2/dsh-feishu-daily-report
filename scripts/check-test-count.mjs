@@ -7,6 +7,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
+import { addedLineNumbers } from './check-utils/diff-lines.mjs';
 import { isMain, REPO_ROOT, git, rel, stagedFiles, walkFiles } from './check-utils/common.mjs';
 import {
   collectCandidates,
@@ -106,28 +107,6 @@ export function collectTests() {
   return rows;
 }
 
-/** 暂存区里该文件的新增行号集合 */
-function addedLines(file) {
-  const diff = git(['diff', '--cached', '-U0', '--', file]);
-  const result = new Set();
-  let current = 0;
-  for (const raw of diff.split('\n')) {
-    const hunk = raw.match(/^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/);
-    if (hunk) {
-      current = Number(hunk[1]);
-      continue;
-    }
-    if (raw.startsWith('+++') || raw.startsWith('---')) continue;
-    if (raw.startsWith('+')) {
-      result.add(current);
-      current += 1;
-    } else if (raw.startsWith(' ')) {
-      current += 1;
-    }
-  }
-  return result;
-}
-
 /** 本次提交新增/改动的前端用例：只审命中新增行的块 */
 function checkStagedFrontendCases() {
   const uiGroups = CONFIG.groups.filter((group) => group.ui && group.kind === 'js');
@@ -137,7 +116,7 @@ function checkStagedFrontendCases() {
   const problems = [];
   for (const file of specs) {
     const text = git(['show', `:${file}`]);
-    const touched = addedLines(file);
+    const touched = addedLineNumbers(git(['diff', '--cached', '-U0', '--', file]));
     if (touched.size === 0) continue;
     for (const block of collectJsBlocks(text)) {
       const hit = [...touched].some((line) => line >= block.startLine && line <= block.endLine);

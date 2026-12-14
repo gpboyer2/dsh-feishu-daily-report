@@ -69,6 +69,9 @@ export function flattenKeys(value, prefix = '') {
   return keys;
 }
 
+/** 历史兼容键：真实配置里留着不算断口，保存时会被迁移成 deadline。 */
+const LEGACY_KEYS = new Set(['schedule.time', 'schedule.askAheadMinutes'])
+
 /** 样例与真实配置的键要一一对上：真实配置多出来的键，样例里也得有，否则别人照着样例填会漏 */
 export function checkConfigKeys(example, runtime) {
   if (!example) return [`缺少 ${CONFIG_EXAMPLE}：没有样例，别人不知道该怎么填`];
@@ -76,7 +79,8 @@ export function checkConfigKeys(example, runtime) {
   if (!runtime) return [];
   const issues = [];
   for (const key of flattenKeys(runtime)) {
-    if (!exampleKeys.has(key)) issues.push(`${CONFIG_RUNTIME} 的键 ${key} 在 ${CONFIG_EXAMPLE} 里没有`);
+    if (LEGACY_KEYS.has(key) || exampleKeys.has(key)) continue;
+    issues.push(`${CONFIG_RUNTIME} 的键 ${key} 在 ${CONFIG_EXAMPLE} 里没有`);
   }
   return issues;
 }
