@@ -3,7 +3,8 @@
  */
 import fs from 'node:fs'
 import path from 'node:path'
-import { writeJson, withFileLock, PRIVATE_DIR_MODE } from '../utils/file.js'
+import { PRIVATE_DIR_MODE } from '../utils/file.js'
+import { writeJsonLocked } from '../utils/lock.js'
 import { isJsonObject } from '../utils/json.js'
 import { isBusinessDate } from '../utils/time.js'
 import { STATE_PATH, PLUGIN_STATE_DIR } from './paths.js'
@@ -44,10 +45,7 @@ export function readState() {
 
 function writeLocked(state) {
   fs.mkdirSync(PLUGIN_STATE_DIR, { recursive: true, mode: PRIVATE_DIR_MODE })
-  return withFileLock(LOCK_PATH, () => {
-    writeJson(STATE_PATH, state, { directoryMode: PRIVATE_DIR_MODE })
-    return state
-  })
+  return writeJsonLocked(LOCK_PATH, STATE_PATH, () => state, { directoryMode: PRIVATE_DIR_MODE })
 }
 
 export function writeState(state) {
@@ -57,11 +55,7 @@ export function writeState(state) {
 /** 只写本次变化：锁内重新读取，发送脚本写入的 sentDate 等字段不会被覆盖。 */
 export function patchState(patch) {
   fs.mkdirSync(PLUGIN_STATE_DIR, { recursive: true, mode: PRIVATE_DIR_MODE })
-  return withFileLock(LOCK_PATH, () => {
-    const next = { ...readState(), ...patch }
-    writeJson(STATE_PATH, next, { directoryMode: PRIVATE_DIR_MODE })
-    return next
-  })
+  return writeJsonLocked(LOCK_PATH, STATE_PATH, () => ({ ...readState(), ...patch }), { directoryMode: PRIVATE_DIR_MODE })
 }
 
 export function markSent(date) {

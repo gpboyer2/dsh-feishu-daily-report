@@ -51,7 +51,7 @@ export function shiftDate(date, days) {
   return new Date(Date.UTC(year, month - 1, day + days)).toISOString().slice(0, 10)
 }
 
-/** 某时区的 date（YYYY-MM-DD）当天 hhmm 对应的绝对时间；夏令时跳变里不存在的时刻直接报错。 */
+/** 某时区的 date（YYYY-MM-DD）当天 hhmm 对应的绝对时间；夏令时跳变或整日被跳过的日期直接报错。 */
 export function zonedTimestamp(date, hhmm, timeZone = DEFAULT_TIMEZONE) {
   const { hour, minute } = parseTime(hhmm)
   const [year, month, day] = String(date).split('-').map(Number)
@@ -59,7 +59,8 @@ export function zonedTimestamp(date, hhmm, timeZone = DEFAULT_TIMEZONE) {
   const first = guess - offsetMs(timeZone, guess)
   const at = guess - offsetMs(timeZone, first)
   const parts = zonedParts(timeZone, at)
-  if (parts.hour !== hour || parts.minute !== minute) {
+  const sameDay = parts.year === year && parts.month === month && parts.day === day
+  if (!sameDay || parts.hour !== hour || parts.minute !== minute) {
     throw new Error(`时区 ${timeZone} 在 ${date} 不存在 ${hhmm}（夏令时跳变）`)
   }
   return at

@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { readJson, writeJson, readTextIfExists, writeText, withFileLock } from '../utils/file.js'
+import { readJson, writeJson, readTextIfExists, writeText } from '../utils/file.js'
+import { withFileLock, writeJsonLocked } from '../utils/lock.js'
 import { isJsonObject } from '../utils/json.js'
 import { mergeUnique } from '../utils/array.js'
 import { pickOwn } from '../utils/object.js'
@@ -74,11 +75,7 @@ export function displayName(config) {
 }
 
 export function writeConfig(patch) {
-  return withFileLock(CONFIG_LOCK, () => {
-    const next = { ...readHostConfig(), ...patch }
-    writeJson(CONFIG_PATH, next)
-    return next
-  })
+  return writeJsonLocked(CONFIG_LOCK, CONFIG_PATH, () => ({ ...readHostConfig(), ...patch }))
 }
 
 /** 只校验并构造变更，不落盘；提示词写文件以意图返回，由 applyConfig 在全部校验通过后执行。 */
@@ -117,17 +114,27 @@ export function configPatch(body, current = readHostConfig()) {
 
 /** 先校验后落盘：任何一项不合法都抛错，此时配置与提示词文件都不会被改动。 */
 export function applyConfig(body) {
-  return withFileLock(CONFIG_LOCK, () => {
+  return withFileLock(CONFIG_LOCK, (guard) => {
     const current = readHostConfig()
     const { patch, promptWrite } = configPatch(body, current)
+    const existed = promptWrite ? fs.existsSync(promptWrite.file) : false
     const previous = promptWrite ? readTextIfExists(promptWrite.file) : ''
-    if (promptWrite) writeText(promptWrite.file, promptWrite.text)
+    if (promptWrite) {
+      guard()
+      writeText(promptWrite.file, promptWrite.text)
+    }
     const next = { ...current, ...patch }
     try {
+      guard()
       writeJson(CONFIG_PATH, next)
     } catch (error) {
-      // 配置没写进去，提示词也要退回原样，不留半套变更。
-      if (promptWrite) { try { writeText(promptWrite.file, previous) } catch { /* 回滚失败只能如实报错 */ } }
+      // 配置没写进去，提示词也要退回原样：原本不存在的文件退回「不存在」，不留空文件。
+      if (promptWrite) {
+        try {
+          if (existed) writeText(promptWrite.file, previous)
+          else fs.unlinkSync(promptWrite.file)
+        } catch { /* 回滚失败只能如实报错 */ }
+      }
       throw error
     }
     return next

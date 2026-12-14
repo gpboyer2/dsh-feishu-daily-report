@@ -15,6 +15,7 @@ import { maskWebhook } from '../utils/mask.js'
 import { toggleItem, mergeUnique, firstValid } from '../utils/array.js'
 import { resizeTextarea } from '../utils/dom.js'
 import { runJsonScript } from '../utils/process.js'
+import { sleep, sleepSync } from '../utils/async.js'
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'fdr-utils-'))
 test.after(() => fs.rmSync(tmp, { recursive: true, force: true }))
@@ -255,4 +256,13 @@ test('JSON script runner preserves spaced paths, arguments and failure boundarie
   await assert.rejects(runJsonScript(script), SyntaxError)
   fs.writeFileSync(script, 'process.exit(2)')
   await assert.rejects(runJsonScript(script), (error) => error.code === 2)
+})
+
+test('等待工具归一：同步阻塞当前线程，异步让出事件循环', async () => {
+  const syncStart = Date.now()
+  sleepSync(30)
+  assert.ok(Date.now() - syncStart >= 25, 'sleepSync 必须真的阻塞到指定时长')
+  const asyncStart = Date.now()
+  await sleep(30)
+  assert.ok(Date.now() - asyncStart >= 25, 'sleep 必须真的异步等待到指定时长')
 })
