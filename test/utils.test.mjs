@@ -1,0 +1,130 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { Readable } from 'node:stream'
+import { arg, emit, readStdin } from '../utils/cli.js'
+import { stringifyJson, parseJsonResponse } from '../utils/json.js'
+import { readJson, writeJson, readTextIfExists, writeText } from '../utils/file.js'
+import { json, readBody, fetchJson } from '../utils/http.js'
+import { dateInTimezone, atTime, formatTime } from '../utils/time.js'
+import { maskWebhook } from '../utils/mask.js'
+import { toggleItem, mergeUnique } from '../utils/array.js'
+import { resizeTextarea } from '../utils/dom.js'
+import { runJsonScript } from '../utils/process.js'
+
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'fdr-utils-'))
+test.after(() => fs.rmSync(tmp, { recursive: true, force: true }))
+
+test('JSON output preserves indentation and trailing newline', () => {
+  assert.equal(stringifyJson({ ok: true }), '{\n  "ok": true\n}\n')
+  let output = ''
+  emit({ ok: true }, { write: (text) => { output += text } })
+  assert.equal(output, stringifyJson({ ok: true }))
+})
+
+test('external JSON responses tolerate empty or non-JSON bodies with bounded raw text', () => {
+  assert.deepEqual(parseJsonResponse(''), {})
+  assert.deepEqual(parseJsonResponse('{"ok":true}'), { ok: true })
+  assert.deepEqual(parseJsonResponse('not-json', 3), { raw: 'not' })
+})
+
+test('file helpers keep strict config parsing and fresh fallback state', () => {
+  const file = path.join(tmp, 'nested', 'config.json')
+  assert.throws(() => readJson(file), { code: 'ENOENT' })
+  writeJson(file, { text: '中文', count: 1 }, { directoryMode: 0o700, fileMode: 0o600 })
+  assert.deepEqual(readJson(file), { text: '中文', count: 1 })
+  assert.ok(fs.readFileSync(file, 'utf8').endsWith('\n'))
+  assert.equal(fs.statSync(file).mode & 0o777, 0o600)
+  fs.writeFileSync(file, 'invalid')
+  assert.throws(() => readJson(file), SyntaxError)
+  const first = readJson(file, () => ({ last: null }))
+  first.last = 'changed'
+  assert.deepEqual(readJson(file, () => ({ last: null })), { last: null })
+})
+
+test('text helpers distinguish absent files from exact draft contents', () => {
+  const file = path.join(tmp, 'drafts', 'draft.md')
+  assert.equal(readTextIfExists(file), '')
+  writeText(file, '草稿\n', { directoryMode: 0o700 })
+  assert.equal(readTextIfExists(file), '草稿\n')
+})
+
+test('CLI arguments preserve fallback semantics and read UTF-8 stdin chunks', async () => {
+  const argv = ['node', 'send.mjs', '--date', '2026-12-14', '--title', '']
+  assert.equal(arg('date', 'fallback', argv), '2026-12-14')
+  assert.equal(arg('title', 'fallback', argv), 'fallback')
+  assert.equal(arg('missing', null, argv), null)
+  const bytes = Buffer.from('中文日报\n')
+  assert.equal(await readStdin(Readable.from([bytes.subarray(0, 2), bytes.subarray(2)])), '中文日报\n')
+})
+
+test('HTTP body parsing accepts absent/empty requests but rejects malformed JSON', async () => {
+  assert.deepEqual(await readBody(null), {})
+  assert.deepEqual(await readBody({ text: async () => '' }), {})
+  assert.deepEqual(await readBody({ text: async () => '{"text":"日报"}' }), { text: '日报' })
+  await assert.rejects(readBody({ text: async () => 'bad' }), /请求体不是合法的 JSON/)
+  const response = json({ ok: false }, 400)
+  assert.equal(response.status, 400)
+  assert.match(response.headers.get('content-type'), /application\/json/)
+  assert.deepEqual(await response.json(), { ok: false })
+})
+
+test('browser JSON requests serialize bodies and surface API/HTTP errors', async (t) => {
+  const calls = []
+  const stub = t.mock.method(globalThis, 'fetch', async (url, init) => {
+    calls.push({ url, init })
+    return new Response('{"ok":true}', { status: 200 })
+  })
+  assert.deepEqual(await fetchJson('/api/test', { method: 'POST', body: {} }), { ok: true })
+  assert.equal(calls[0].init.method, 'POST')
+  assert.equal(calls[0].init.body, '{}')
+  assert.equal(calls[0].init.headers['content-type'], 'application/json')
+  stub.mock.mockImplementation(async () => new Response('{"error":"配置错误"}', { status: 400 }))
+  await assert.rejects(fetchJson('/api/test'), /配置错误/)
+  stub.mock.mockImplementation(async () => new Response('not-json', { status: 502 }))
+  await assert.rejects(fetchJson('/api/test'), /HTTP 502/)
+})
+
+test('date utilities retain timezone date and next-local-day scheduling behavior', () => {
+  const now = Date.UTC(2026, 11, 14, 0, 30)
+  assert.equal(dateInTimezone('Asia/Shanghai', now), '2026-12-14')
+  assert.equal(dateInTimezone('America/Los_Angeles', now), '2026-12-13')
+  const base = new Date(2026, 11, 14, 17, 30).getTime()
+  assert.equal(atTime('17:30', base), new Date(2026, 11, 15, 17, 30).getTime())
+  assert.throws(() => atTime('bad'), /HH:mm/)
+  assert.equal(formatTime(null), '未安排')
+})
+
+test('webhook masks never return a complete token', () => {
+  assert.equal(maskWebhook(null), '')
+  assert.equal(maskWebhook('token'), '****')
+  assert.equal(maskWebhook('https://example.test/abc'), 'https://example.test/****')
+  assert.equal(maskWebhook('https://example.test/abcdefghijkl'), 'https://example.test/abcd…ijkl')
+})
+
+test('list helpers toggle and deduplicate without mutating inputs', () => {
+  const items = ['one', 'two']
+  assert.deepEqual(toggleItem(items, 'one'), ['two'])
+  assert.deepEqual(toggleItem(items, 'three'), ['one', 'two', 'three'])
+  assert.deepEqual(mergeUnique(items, ['two', 'three', 'three']), ['one', 'two', 'three'])
+  assert.deepEqual(items, ['one', 'two'])
+})
+
+test('textarea resizing resets height before measuring and supports a missing ref', () => {
+  assert.doesNotThrow(() => resizeTextarea(null))
+  const element = { style: { height: '999px' }, get scrollHeight() { assert.equal(this.style.height, 'auto'); return 123 } }
+  resizeTextarea(element)
+  assert.equal(element.style.height, '123px')
+})
+
+test('JSON script runner preserves spaced paths, arguments and failure boundaries', async () => {
+  const script = path.join(tmp, 'with spaces.mjs')
+  fs.writeFileSync(script, 'process.stdout.write(JSON.stringify({ args: process.argv.slice(2) }))')
+  assert.deepEqual(await runJsonScript(script, ['two words']), { args: ['two words'] })
+  fs.writeFileSync(script, 'process.stdout.write("not-json")')
+  await assert.rejects(runJsonScript(script), SyntaxError)
+  fs.writeFileSync(script, 'process.exit(2)')
+  await assert.rejects(runJsonScript(script), (error) => error.code === 2)
+})

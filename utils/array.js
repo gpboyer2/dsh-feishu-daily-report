@@ -4,5 +4,5 @@ export function toggleItem(items, item) {
 }
 
 export function mergeUnique(items, extra) {
-  return items.concat(extra.filter((item) => !items.includes(item)))
+  return [...new Set([...items, ...extra])]
 }
