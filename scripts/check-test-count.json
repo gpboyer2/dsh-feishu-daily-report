@@ -1,0 +1,13 @@
+{
+  "limit": 200,
+  "scopeBaseline": [],
+  "groups": [
+    {
+      "name": "Node test",
+      "kind": "js",
+      "ui": false,
+      "dirs": ["test"],
+      "include": "\\.test\\.mjs$"
+    }
+  ]
+}

@@ -1,0 +1,18 @@
+#!/bin/sh
+# 生效方式：git config core.hooksPath .githooks
+# 禁止：git commit --no-verify
+# 约束：除非用户明确要求，否则禁止自行新增本 pre-commit 的相关逻辑或检查脚本。
+root=$(git rev-parse --show-toplevel)
+if ! command -v node >/dev/null 2>&1; then
+  echo "❌ pre-commit：找不到 node。本仓库要求 Node 22 及以上（package.json engines.node），先让它进 PATH 再提交。" >&2
+  exit 1
+fi
+
+node "$root/scripts/check-comment-limit.mjs" || exit 1 # 注释行数与措辞、单行委托函数检查
+node "$root/scripts/check-md-filler.mjs" || exit 1 # Markdown 里的 AI 套话检查
+node "$root/scripts/check-sensitive-words.mjs" || exit 1 # 文档、注释、文件名里的敏感词检查
+node "$root/scripts/check-layout.mjs" || exit 1 # 目录布局与入库范围检查
+node "$root/scripts/check-file-length.mjs" || exit 1 # 业务代码单文件行数上限
+node "$root/scripts/check-config-plumbing.mjs" || exit 1 # 交付链配置与自动检查、门禁
+node "$root/scripts/check-test-count.mjs" || exit 1 # 测试总数、断言样式与测试范围检查
+exit 0
