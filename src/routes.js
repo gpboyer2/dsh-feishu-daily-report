@@ -73,11 +73,11 @@ export function createRoutes(ctx, scheduleAll) {
       handler: async (request) => {
         const date = today(readConfig())
         const body = await readBody(request)
-        if (Object.hasOwn(body, 'text')) {
-          if (typeof body.text !== 'string' || !body.text.trim()) throw new Error('日报内容为空或不是文本，拒绝发送')
-          assertCurrentDate(body, date)
-          writeDraft(date, body.text)
-        }
+        const hasText = Object.hasOwn(body, 'text')
+        if (hasText && (typeof body.text !== 'string' || !body.text.trim())) throw new Error('日报内容为空或不是文本，拒绝发送')
+        // 发送同样是写入类请求：日期必须带且必须是今天，不给「旧页面不带日期」留口子。
+        assertCurrentDate(body, date)
+        if (hasText) writeDraft(date, body.text)
         const result = await sendDraft(date)
         const outcome = result.ok ? (result.marked === false ? 'sent-unmarked' : 'sent-by-user') : (result.reason || 'not-sent')
         patchState({ lastRunAt: Date.now(), lastResult: outcome })

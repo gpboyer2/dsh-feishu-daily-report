@@ -20,6 +20,16 @@ export function draftReady(date) {
   return Boolean(readDraft(date).trim())
 }
 
+/** 当天没有可用草稿：调用方按「去生成」处理，不能当成投递失败。 */
+export class NoDraftError extends Error {
+  constructor(date) {
+    super(`当天还没有草稿：${date}`)
+    this.name = 'NoDraftError'
+    this.code = 'NO_DRAFT'
+    this.date = date
+  }
+}
+
 export function writeDraft(date, text) {
   writeText(draftPath(date), text, { directoryMode: PRIVATE_DIR_MODE })
 }

@@ -5,7 +5,7 @@ import { errorMessage } from '../utils/error.js'
 import { runJsonScript } from '../utils/process.js'
 import { PRIVATE_DIR_MODE, PRIVATE_FILE_MODE } from '../utils/file.js'
 import { readHostConfig, displayName, resolvePrompt } from './config.js'
-import { draftPath, draftReady } from './draft.js'
+import { draftPath, draftReady, NoDraftError } from './draft.js'
 import { HOME, CONFIG_PATH, COLLECT, SEND, PLUGIN_STATE_DIR } from './paths.js'
 
 export function newSession(ctx, title, promptText) {
@@ -83,7 +83,7 @@ export function invokeDirect(ctx, config, date, note) {
 }
 
 export async function sendDraft(date) {
-  if (!draftReady(date)) throw new Error('NO_DRAFT')
+  if (!draftReady(date)) throw new NoDraftError(date)
   // 发送脚本最坏要等锁 10 秒、投递 10 秒、再等状态锁，超时给足，避免把已发出未标记的子进程杀掉。
   return runJsonScript(SEND, ['--text-file', draftPath(date), '--date', date], { timeout: 60000 })
 }

@@ -1,4 +1,5 @@
 import { isJsonObject, parseJsonObject, parseJsonResponse } from '../utils/json.js'
+import { requestText } from '../utils/http.js'
 
 export function reportCard(title, text) {
   return {
@@ -14,13 +15,12 @@ export function reportCard(title, text) {
 
 /** 只负责卡片投递与回执校验；同日幂等由发送脚本负责。 */
 export async function postReportCard(webhook, title, text) {
-  const response = await fetch(webhook, {
+  const { response, text: bodyText } = await requestText(webhook, {
     method: 'POST',
     headers: { 'content-type': 'application/json; charset=utf-8' },
-    body: JSON.stringify({ msg_type: 'interactive', card: reportCard(title, text) }),
-    signal: AbortSignal.timeout(10000),
+    body: { msg_type: 'interactive', card: reportCard(title, text) },
+    timeoutMs: 10000,
   })
-  const bodyText = await response.text()
   if (!response.ok) {
     const diagnostic = parseJsonResponse(bodyText, 200)
     const message = isJsonObject(diagnostic) ? (diagnostic.msg || diagnostic.StatusMessage || '') : ''

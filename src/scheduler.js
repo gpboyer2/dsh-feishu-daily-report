@@ -2,7 +2,7 @@ import { errorMessage } from '../utils/error.js'
 import { atTime, shiftDate, zonedTimestamp } from '../utils/time.js'
 import { readHostConfig as readConfig, writeConfig } from './config.js'
 import { normalizeSchedule } from './schedule.js'
-import { today } from './draft.js'
+import { today, NoDraftError } from './draft.js'
 import { readState, patchState } from './state.js'
 import { invokeReview, invokeDirect, sendDraft } from './report.js'
 import { log } from './log.js'
@@ -138,7 +138,7 @@ export function createScheduler(ctx) {
           const result = await sendDraft(date)
           changes.lastResult = result.ok ? (result.marked === false ? 'sent-unmarked' : 'auto-sent') : (result.reason || 'auto-failed')
         } catch (error) {
-          if (!String(error?.message).includes('NO_DRAFT')) throw error
+          if (!(error instanceof NoDraftError)) throw error
           changes.lastSessionId = await invokeDirect(ctx, current, date, '兜底：到截止时间草稿还没生成，直接生成并发送。')
           changes.lastResult = 'auto-generated'
         }

@@ -41,7 +41,7 @@ export function collectRepositories(config, { date, since, until } = {}) {
       const authorFilters = authors.length ? authors : [entry.author].filter(Boolean)
       const args = [
         'log', ...authorFilters.map((name) => `--author=${name}`), `--since=${from}`,
-        // 过滤与显示都用提交时间：rebase 或 amend 过的旧提交不会混进当天日报。
+        // 过滤与显示都用提交时间：rebase 或 amend 会把提交时间改成当天，旧工作因此按新时间计入。
         '--date=format:%Y-%m-%d %H:%M', '--pretty=format:%H%x1f%cd%x1f%s%x1e',
       ]
       if (to) args.push(`--until=${to}`)
