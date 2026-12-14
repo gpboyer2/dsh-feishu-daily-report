@@ -43,16 +43,17 @@ export function json(body, status = 200) {
   })
 }
 
-/** 请求体上限：配置、草稿与日报正文都是小文本，超出即拒，不把内存让给恶意或误发的巨大请求。 */
-export const MAX_BODY_CHARS = 500000
+/** 请求体上限，按 UTF-8 字节计，与 content-length 单位一致。 */
+export const MAX_BODY_BYTES = 500000
 
 /** 本插件的路由均接收对象，拒绝 null/数组/标量，避免业务代码意外解引用。 */
-export async function readBody(request, { maxChars = MAX_BODY_CHARS } = {}) {
+export async function readBody(request, { maxBytes = MAX_BODY_BYTES } = {}) {
   if (!request || typeof request.text !== 'function') return {}
   const declared = Number(request.headers?.get?.('content-length'))
-  if (Number.isFinite(declared) && declared > maxChars) throw new Error(`请求体超过上限 ${maxChars} 字符，拒绝处理`)
+  if (Number.isFinite(declared) && declared > maxBytes) throw new Error(`请求体超过上限 ${maxBytes} 字节，拒绝处理`)
   const text = await request.text()
-  if (text.length > maxChars) throw new Error(`请求体超过上限 ${maxChars} 字符，拒绝处理`)
+  // TextEncoder 在浏览器与 Node 都可用，不引入 Node 专属的 Buffer。
+  if (new TextEncoder().encode(text).byteLength > maxBytes) throw new Error(`请求体超过上限 ${maxBytes} 字节，拒绝处理`)
   if (!text) return {}
   return parseJsonObject(text, '请求体')
 }

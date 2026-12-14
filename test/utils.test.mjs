@@ -131,6 +131,16 @@ test('HTTP body parsing accepts absent/empty requests but rejects malformed JSON
   assert.deepEqual(await response.json(), { ok: false })
 })
 
+test('请求体上限按 UTF-8 字节判定，中文按实际字节而非字符计', async () => {
+  const body = (text) => ({ text: async () => JSON.stringify({ text }) })
+  // 90 个中文只有 90 字符，但 UTF-8 是 270 字节：按字符会漏过，按字节必须拒。
+  await assert.rejects(readBody(body('日'.repeat(90)), { maxBytes: 100 }), /请求体超过上限 100 字节/)
+  // 同样 200 个字符，ASCII 200 字节在 400 字节上限内应通过，证明拒的是字节不是字符数。
+  assert.deepEqual(await readBody(body('a'.repeat(200)), { maxBytes: 400 }), { text: 'a'.repeat(200) })
+  // 声明的 content-length 也按字节提前拒，分块传输没有它时仍由实读字节兜底。
+  await assert.rejects(readBody({ headers: { get: () => '301' }, text: async () => '{}' }, { maxBytes: 300 }), /请求体超过上限 300 字节/)
+})
+
 test('browser JSON requests serialize bodies and surface API/HTTP errors', async (t) => {
   const calls = []
   const stub = t.mock.method(globalThis, 'fetch', async (url, init) => {
