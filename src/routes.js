@@ -1,10 +1,10 @@
+import { errorMessage } from '../utils/error.js'
 import { json, readBody } from '../utils/http.js'
-import { maskWebhook } from '../utils/mask.js'
+import { readPublicState } from './status.js'
 import { readHostConfig as readConfig, writeConfig, configPatch } from './config.js'
-import { readState, writeState } from './state.js'
-import { today, readDraft, writeDraft, draftReady } from './draft.js'
+import { patchState } from './state.js'
+import { today, readDraft, writeDraft } from './draft.js'
 import { invokeDirect, sendDraft, sendTestCard, previewCollect } from './report.js'
-import { PLUGIN_DIR } from './paths.js'
 import { invokePreview, waitForPreview } from './preview.js'
 import { log } from './log.js'
 
@@ -15,35 +15,15 @@ export function createRoutes(ctx, scheduleAll) {
   return [
     {
       path: `${API}/state`, methods: ['GET'],
-      handler: () => {
-        const config = readConfig()
-        const state = readState()
-        const schedule = config.schedule || {}
-        const date = today(config)
-        return json({
-          webhookMasked: maskWebhook(config.webhook),
-          webhookSet: Boolean(config.webhook),
-          prompt: config.prompt || '',
-          repositories: config.repositories || [],
-          authors: config.authors || [],
-          schedule: {
-            enabled: false, mode: 'daily', time: '17:00', deadline: '17:30', askAheadMinutes: 30,
-            timezone: 'Asia/Shanghai', ...schedule,
-          },
-          nextRunAt: state.nextRunAt, deadlineAt: state.deadlineAt,
-          draftReady: draftReady(date), sentDate: state.sentDate || null,
-          lastRunAt: state.lastRunAt, lastResult: state.lastResult, pluginDir: PLUGIN_DIR,
-        })
-      },
+      handler: () => json(readPublicState()),
     },
     {
       path: `${API}/config`, methods: ['POST'],
       handler: async (request) => {
         const body = await readBody(request)
-        const config = writeConfig(configPatch(body))
+        writeConfig(configPatch(body))
         scheduleAll()
-        const state = readState()
-        return json({ ok: true, webhookMasked: maskWebhook(config.webhook), nextRunAt: state.nextRunAt, deadlineAt: state.deadlineAt })
+        return json({ ok: true, ...readPublicState() })
       },
     },
     {
@@ -78,7 +58,7 @@ export function createRoutes(ctx, scheduleAll) {
         const body = await readBody(request)
         if (typeof body.text !== 'string') throw new Error('缺少 text')
         writeDraft(date, body.text)
-        return json({ ok: true, date, chars: body.text.length })
+        return json({ ok: true, date, chars: body.text.length, ...readPublicState() })
       },
     },
     {
@@ -86,13 +66,13 @@ export function createRoutes(ctx, scheduleAll) {
       handler: async (request) => {
         const date = today(readConfig())
         const body = await readBody(request)
-        if (typeof body.text === 'string' && body.text.trim()) writeDraft(date, body.text)
+        if (Object.hasOwn(body, 'text')) {
+          if (typeof body.text !== 'string' || !body.text.trim()) throw new Error('日报内容为空或不是文本，拒绝发送')
+          writeDraft(date, body.text)
+        }
         const result = await sendDraft(date)
-        const state = readState()
-        state.lastRunAt = Date.now()
-        state.lastResult = result.ok ? 'sent-by-user' : (result.reason || 'sent')
-        writeState(state)
-        return json({ ok: true, result })
+        patchState({ lastRunAt: Date.now(), lastResult: result.ok ? 'sent-by-user' : (result.reason || 'not-sent') })
+        return json({ ok: true, result, ...readPublicState() })
       },
     },
     {
@@ -100,12 +80,8 @@ export function createRoutes(ctx, scheduleAll) {
       handler: async () => {
         const config = readConfig()
         const sessionId = await invokeDirect(ctx, config, today(config), '用户点了「立即生成并发送」，跳过询问。')
-        const state = readState()
-        state.lastRunAt = Date.now()
-        state.lastSessionId = sessionId
-        state.lastResult = 'triggered'
-        writeState(state)
-        return json({ ok: true, sessionId, note: '已在新会话中直接生成并发送' })
+        patchState({ lastRunAt: Date.now(), lastSessionId: sessionId, lastResult: 'triggered' })
+        return json({ ok: true, sessionId, note: '已在新会话中直接生成并发送', ...readPublicState() })
       },
     },
   ]
@@ -123,7 +99,7 @@ export function registerRoutes(ctx, routes, name) {
         path: route.path, methods: route.methods, requestBody: 'buffered',
         fetch: async (request) => {
           try { return await route.handler(request) } catch (error) {
-            const message = String(error?.message || error)
+            const message = errorMessage(error)
             log(`${request.method} ${route.path}: ${message}`)
             return json({ error: message }, 400)
           }

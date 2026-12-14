@@ -1,3 +1,10 @@
+import { isJsonObject } from '../../utils/json.js'
+import { parseTime, validateTimezone } from '../../utils/time.js'
+import { pickOwn } from '../../utils/object.js'
+import { assertResponseField as assertField } from '../../utils/http.js'
+
+export { assertField }
+
 export const DEFAULT_REPOS = [
   '/Users/peng/Desktop/Project/software-factory',
   '/Users/peng/Desktop/Project/software-factory-simba',
@@ -7,9 +14,61 @@ export const DEFAULT_REPOS = [
 
 export function initialData() {
   return {
-    webhook: '', webhookMasked: '', prompt: '', repositories: [], authors: [],
-    schedule: { enabled: true, mode: 'daily', deadline: '17:00', askAheadMinutes: 30 },
-    nextRunAt: null, deadlineAt: null, draftReady: false, sentDate: null,
+    webhook: '', webhookSet: false, webhookMasked: '', prompt: '', repositories: [], authors: [],
+    schedule: { enabled: false, mode: 'daily', deadline: '17:00', timezone: 'Asia/Shanghai' },
+    nextRunAt: null, deadlineAt: null, draftReady: false, sentDate: null, sentToday: false,
+  }
+}
+
+const RUNTIME_FIELDS = ['webhookSet', 'webhookMasked', 'nextRunAt', 'deadlineAt', 'draftReady', 'sentDate', 'sentToday', 'lastRunAt', 'lastResult']
+
+/** 刷新不得覆盖正在编辑的配置；缺失字段不回填，null 则必须回填。 */
+export function runtimePatch(result) {
+  return pickOwn(result, RUNTIME_FIELDS)
+}
+
+export function validateRuntime(result) {
+  for (const key of ['webhookSet', 'draftReady', 'sentToday']) {
+    if (Object.hasOwn(result, key)) assertField(typeof result[key] === 'boolean', key)
+  }
+  for (const key of ['nextRunAt', 'deadlineAt', 'lastRunAt']) {
+    if (Object.hasOwn(result, key)) assertField(result[key] === null || (typeof result[key] === 'number' && Number.isFinite(result[key])), key)
+  }
+  for (const key of ['webhookMasked', 'sentDate', 'lastResult']) {
+    if (Object.hasOwn(result, key)) assertField(typeof result[key] === 'string' || (key !== 'webhookMasked' && result[key] === null), key)
+  }
+  return result
+}
+
+export function stateData(result) {
+  validateRuntime(result)
+  for (const key of ['repositories', 'authors']) {
+    assertField(Array.isArray(result[key]) && result[key].every((item) => typeof item === 'string'), key)
+  }
+  assertField(typeof result.prompt === 'string', 'prompt')
+  assertField(typeof result.webhookMasked === 'string' && typeof result.webhookSet === 'boolean', 'webhook')
+  assertField(typeof result.draftReady === 'boolean', 'draftReady')
+  const schedule = result.schedule
+  assertField(isJsonObject(schedule), 'schedule')
+  assertField(typeof schedule.enabled === 'boolean', 'schedule.enabled')
+  assertField(['daily', 'once'].includes(schedule.mode), 'schedule.mode')
+  for (const key of ['time', 'deadline', 'timezone']) {
+    if (Object.hasOwn(schedule, key)) assertField(typeof schedule[key] === 'string', `schedule.${key}`)
+  }
+  for (const key of ['time', 'deadline']) {
+    if (Object.hasOwn(schedule, key)) {
+      try { parseTime(schedule[key]) } catch { assertField(false, `schedule.${key}`) }
+    }
+  }
+  if (Object.hasOwn(schedule, 'timezone')) {
+    try { validateTimezone(schedule.timezone) } catch { assertField(false, 'schedule.timezone') }
+  }
+  const defaults = initialData()
+  // 白名单：永不把误返回的真实 webhook 注入浏览器表单。
+  return {
+    ...defaults, ...runtimePatch(result), prompt: result.prompt,
+    repositories: result.repositories, authors: result.authors,
+    schedule: { ...defaults.schedule, ...schedule },
   }
 }
 

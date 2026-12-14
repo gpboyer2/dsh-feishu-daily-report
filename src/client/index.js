@@ -16,8 +16,12 @@ if (typeof window !== 'undefined' && window.__ModuleLoader__ && typeof window.__
       return {
         inject: ['slots'],
         apply: function (ctx) {
-          // 目录选择走宿主工作区服务（桌面端会弹系统选目录对话框）。
+          // 目录选择在桌面端走宿主 preload 桥，与宿主侧边栏「打开文件夹」同一条路：
+          // 弹的是挂在主窗口上的系统 sheet。uiWorkspace.pickDirectory 在 macOS 上落到
+          // host 进程的 JXA NSOpenPanel（无父窗口、后台进程拉起），面板点不动。
           const pickDirectory = function () {
+            const desktop = globalThis.__DSH_DIRECTORY_PICKER__
+            if (desktop && typeof desktop.pick === 'function') return desktop.pick()
             const workspace = typeof ctx.get === 'function' ? ctx.get('uiWorkspace') : undefined
             if (!workspace || typeof workspace.pickDirectory !== 'function') {
               return Promise.reject(new Error('当前环境不支持目录选择，请在 DSH 桌面端使用'))

@@ -4,7 +4,7 @@ import { sleep } from '../utils/async.js'
 import { readTextIfExists } from '../utils/file.js'
 import { CONFIG_PATH, PLUGIN_STATE_DIR } from './paths.js'
 import { newSession } from './report.js'
-import { displayName } from './config.js'
+import { displayName, resolvePrompt } from './config.js'
 
 /** 预览与草稿隔离，不能覆盖用户编辑后的草稿。 */
 export function previewPath(date) {
@@ -18,8 +18,9 @@ export function invokePreview(ctx, config, date) {
     '调用技能 cc-feishu-daily-report，只生成日报预览，不要发送、不要弹窗、不要写草稿文件。',
     `配置文件：${CONFIG_PATH}`,
     `日期：${date}；署名：${displayName(config)}`,
+    `日报提示词（格式、文风、条数一律以它为准）：\n${resolvePrompt(config) || '（未配置提示词）'}`,
     '1. 用 collect 收集配置中仓库当日提交（只统计本人的提交）。',
-    `2. 按配置里的提示词把提交组织成日报正文，写入 ${file}。文件里只放正文，不要标题、不要解释、不要清单符号。`,
+    `2. 按上面的日报提示词把提交组织成日报正文，写入 ${file}。文件里只放这份日报正文本身，不要额外解释、不要包代码块。`,
     '3. 若所有仓库都没有提交，就在文件里写一行「今天没有提交」。',
     '4. 写完后回复一句话即可，不要重复正文。',
   ].join('\n')

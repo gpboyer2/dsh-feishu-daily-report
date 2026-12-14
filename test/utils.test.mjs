@@ -7,8 +7,10 @@ import { Readable } from 'node:stream'
 import { arg, emit, readStdin } from '../utils/cli.js'
 import { stringifyJson, parseJsonResponse } from '../utils/json.js'
 import { readJson, writeJson, readTextIfExists, writeText } from '../utils/file.js'
-import { json, readBody, fetchJson } from '../utils/http.js'
-import { dateInTimezone, atTime, formatTime } from '../utils/time.js'
+import { json, readBody, fetchJson, assertResponseField } from '../utils/http.js'
+import { dateInTimezone, atTime, formatTime, parseTime, validateTimezone } from '../utils/time.js'
+import { errorMessage, errorDiagnostic } from '../utils/error.js'
+import { pickOwn } from '../utils/object.js'
 import { maskWebhook } from '../utils/mask.js'
 import { toggleItem, mergeUnique } from '../utils/array.js'
 import { resizeTextarea } from '../utils/dom.js'
@@ -16,6 +18,63 @@ import { runJsonScript } from '../utils/process.js'
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'fdr-utils-'))
 test.after(() => fs.rmSync(tmp, { recursive: true, force: true }))
+
+test('异常信息工具兼容 Error、原始值与子进程 stderr，不擅自截断', () => {
+  assert.equal(errorMessage(new Error('失败原因')), '失败原因')
+  assert.equal(errorMessage('直接抛出的字符串'), '直接抛出的字符串')
+  assert.equal(errorMessage(null), 'null')
+  assert.equal(errorMessage(undefined), 'undefined')
+  assert.equal(errorMessage({ message: '', toString: () => 'fallback' }), 'fallback')
+  assert.equal(errorDiagnostic({ stderr: Buffer.from('Git 执行失败\n'), message: '进程退出' }), 'Git 执行失败\n')
+  assert.equal(errorDiagnostic(new Error('进程退出')), '进程退出')
+  assert.equal(errorMessage(new Error('x'.repeat(400))).length, 400)
+})
+
+test('字段白名单仅保留自有字段和全部假值，不修改源对象或原型', () => {
+  const source = Object.assign(Object.create({ inherited: '不要回填' }), { nil: null, empty: '', no: false, zero: 0, missingValue: undefined, secret: '不要回填' })
+  const result = pickOwn(source, ['nil', 'empty', 'no', 'zero', 'missingValue', 'absent', 'inherited'])
+  assert.deepEqual(result, { nil: null, empty: '', no: false, zero: 0, missingValue: undefined })
+  assert.equal(source.secret, '不要回填')
+  const special = pickOwn(JSON.parse('{"__proto__":{"polluted":true}}'), ['__proto__'])
+  assert.equal(Object.getPrototypeOf(special), Object.prototype)
+  assert.equal(Object.hasOwn(special, '__proto__'), true)
+  assert.equal({}.polluted, undefined)
+})
+
+test('时钟解析与时区校验可独立用于表单，不触发日期调度', () => {
+  assert.deepEqual(parseTime(' 7:05 '), { hour: 7, minute: 5 })
+  assert.deepEqual(parseTime('00:00'), { hour: 0, minute: 0 })
+  assert.deepEqual(parseTime('23:59'), { hour: 23, minute: 59 })
+  for (const value of ['24:00', '12:60', '7:5', 'bad', '', null]) assert.throws(() => parseTime(value), /HH:mm/)
+  assert.doesNotThrow(() => validateTimezone('Asia/Shanghai'))
+  assert.doesNotThrow(() => validateTimezone('America/Los_Angeles'))
+  assert.throws(() => validateTimezone('Invalid/Zone'), RangeError)
+})
+
+test('公共 HTTP 断言只处理错误边界，不绑定某个业务字段', () => {
+  assert.doesNotThrow(() => assertResponseField(true, 'custom.field'))
+  assert.throws(() => assertResponseField(false, 'custom.field'), { message: '接口响应格式错误：custom.field' })
+})
+
+test('JSON 请求支持超时与外部取消，保留首个取消原因，不向 fetch 泄漏工具选项', async (t) => {
+  const controller = new AbortController()
+  const reason = new Error('用户离开页面')
+  controller.abort(reason)
+  const calls = []
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    calls.push(init)
+    init.signal.throwIfAborted()
+    return new Response('{}')
+  })
+  await assert.rejects(fetchJson('/api/test', { signal: controller.signal, timeoutMs: 10000 }), (error) => error === reason)
+  assert.equal(Object.hasOwn(calls[0], 'timeoutMs'), false)
+  assert.equal(calls[0].signal.aborted, true)
+  await fetchJson('/api/test', { timeoutMs: 10000 })
+  assert.equal(calls[1].signal.aborted, false)
+  const timeout = new DOMException('已超时', 'TimeoutError')
+  t.mock.method(AbortSignal, 'timeout', () => AbortSignal.abort(timeout))
+  await assert.rejects(fetchJson('/api/test', { timeoutMs: 1 }), (error) => error === timeout)
+})
 
 test('JSON output preserves indentation and trailing newline', () => {
   assert.equal(stringifyJson({ ok: true }), '{\n  "ok": true\n}\n')
@@ -80,11 +139,54 @@ test('browser JSON requests serialize bodies and surface API/HTTP errors', async
   assert.deepEqual(await fetchJson('/api/test', { method: 'POST', body: {} }), { ok: true })
   assert.equal(calls[0].init.method, 'POST')
   assert.equal(calls[0].init.body, '{}')
-  assert.equal(calls[0].init.headers['content-type'], 'application/json')
+  assert.equal(calls[0].init.headers.get('content-type'), 'application/json')
   stub.mock.mockImplementation(async () => new Response('{"error":"配置错误"}', { status: 400 }))
   await assert.rejects(fetchJson('/api/test'), /配置错误/)
   stub.mock.mockImplementation(async () => new Response('not-json', { status: 502 }))
   await assert.rejects(fetchJson('/api/test'), /HTTP 502/)
+})
+
+test('JSON body/response boundaries cover null, primitives, arrays and invalid success responses', async (t) => {
+  for (const text of ['null', 'false', '0', '""', '[]', '[{}]']) {
+    await t.test('Host rejects non-object body ' + text, async () => {
+      await assert.rejects(readBody({ text: async () => text }), /请求体必须是 JSON 对象/)
+    })
+  }
+  const stub = t.mock.method(globalThis, 'fetch', async () => new Response('{}'))
+  for (const text of ['', ' ', 'not-json', '<html>login</html>', 'null', 'false', '0', '""', '[]']) {
+    await t.test('browser rejects invalid successful response ' + JSON.stringify(text), async () => {
+      stub.mock.mockImplementation(async () => new Response(text, { status: 200 }))
+      await assert.rejects(fetchJson('/api/test'), /响应.*JSON/)
+    })
+  }
+  for (const text of ['null', 'false', '[]', '"error"', '{"error":{}}', '{"error":""}', '<html>error</html>']) {
+    await t.test('HTTP error is predictable for ' + text, async () => {
+      stub.mock.mockImplementation(async () => new Response(text, { status: 503 }))
+      await assert.rejects(fetchJson('/api/test'), (error) => error.message === 'HTTP 503' && !(error instanceof TypeError))
+    })
+  }
+})
+
+test('all legal falsy JSON bodies are sent, absent body is omitted, headers and signal are preserved', async (t) => {
+  const calls = []
+  t.mock.method(globalThis, 'fetch', async (url, init) => { calls.push(init); return new Response('{}') })
+  const controller = new AbortController()
+  for (const body of [false, 0, '', null, {}, []]) {
+    await fetchJson('/api/test', { method: 'POST', body, headers: { authorization: 'test-only' }, signal: controller.signal })
+    const init = calls.at(-1)
+    assert.equal(init.body, JSON.stringify(body))
+    assert.equal(init.headers.get('content-type'), 'application/json')
+    assert.equal(init.headers.get('authorization'), 'test-only')
+    assert.equal(init.signal, controller.signal)
+  }
+  await fetchJson('/api/test', { method: 'POST' })
+  assert.equal(Object.hasOwn(calls.at(-1), 'body'), false)
+  await assert.rejects(fetchJson('/api/test', { method: 'POST', body: () => {} }), /不能序列化/)
+  await assert.rejects(fetchJson('/api/test', { method: 'POST', body: 1n }), TypeError)
+})
+
+test('invalid 24-hour clock values are rejected instead of rolling into a different day', () => {
+  for (const time of ['24:00', '99:59', '12:60', '-1:00']) assert.throws(() => atTime(time), /HH:mm/)
 })
 
 test('date utilities retain timezone date and next-local-day scheduling behavior', () => {

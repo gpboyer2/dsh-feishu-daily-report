@@ -1,4 +1,5 @@
 config.json
+/prompt.txt
 node_modules/
 .DS_Store
 *.lock

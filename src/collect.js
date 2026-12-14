@@ -1,5 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
+import { errorDiagnostic } from '../utils/error.js'
 import { git } from '../utils/process.js'
 
 export function parseGitLog(raw) {
@@ -32,7 +33,7 @@ export function collectRepositories(config, { date, since, until }) {
       entry.author = authorFilters.join('|')
       entry.commits = parseGitLog(git(repoPath, args))
     } catch (error) {
-      entry.error = String(error?.stderr || error?.message || error).slice(0, 300)
+      entry.error = errorDiagnostic(error).slice(0, 300)
     }
     result.repositories.push(entry)
   }

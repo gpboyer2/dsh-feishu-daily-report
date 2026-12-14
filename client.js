@@ -8,6 +8,19 @@
   }
 
   // utils/json.js
+  function isJsonObject(value) {
+    return value !== null && typeof value === "object" && !Array.isArray(value);
+  }
+  function parseJsonObject(text, label = "响应") {
+    let value;
+    try {
+      value = JSON.parse(text);
+    } catch {
+      throw new Error(`${label}不是合法的 JSON`);
+    }
+    if (!isJsonObject(value)) throw new Error(`${label}必须是 JSON 对象`);
+    return value;
+  }
   function parseJsonResponse(text, rawLimit = 300) {
     try {
       return text ? JSON.parse(text) : {};
@@ -18,21 +31,56 @@
 
   // utils/http.js
   async function fetchJson(url, options = {}) {
-    const init = { method: options.method || "GET", headers: {} };
-    if (options.body) {
-      init.headers["content-type"] = "application/json";
-      init.body = JSON.stringify(options.body);
+    const { timeoutMs, ...requestOptions } = options;
+    const init = { ...requestOptions, method: options.method || "GET", headers: new Headers(options.headers) };
+    if (timeoutMs !== void 0) {
+      const timeout = AbortSignal.timeout(timeoutMs);
+      init.signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
+    }
+    if (options.body !== void 0) {
+      const body = JSON.stringify(options.body);
+      if (body === void 0) throw new Error("请求体不能序列化为 JSON");
+      init.headers.set("content-type", "application/json");
+      init.body = body;
+    } else {
+      delete init.body;
     }
     const response = await fetch(url, init);
-    const data = parseJsonResponse(await response.text());
-    if (!response.ok) throw new Error(data.error || "HTTP " + response.status);
-    return data;
+    const text = await response.text();
+    if (!response.ok) {
+      const data = parseJsonResponse(text);
+      const message = isJsonObject(data) && typeof data.error === "string" && data.error.trim();
+      throw new Error(message || "HTTP " + response.status);
+    }
+    return parseJsonObject(text);
+  }
+  function assertResponseField(valid, field) {
+    if (!valid) throw new Error(`接口响应格式错误：${field}`);
   }
 
-  // src/client/api.js
-  var API = "/api/feishu-daily-report";
-  function api(path, options) {
-    return fetchJson(API + path, options);
+  // utils/time.js
+  function parseTime(hhmm) {
+    const match = /^(\d{1,2}):(\d{2})$/.exec(String(hhmm || "").trim());
+    if (!match || Number(match[1]) > 23 || Number(match[2]) > 59) throw new Error("时间格式应为 HH:mm（00:00–23:59）");
+    return { hour: Number(match[1]), minute: Number(match[2]) };
+  }
+  function validateTimezone(timeZone) {
+    new Intl.DateTimeFormat("en", { timeZone }).format();
+  }
+  function formatTime(ms) {
+    if (ms == null) return "未安排";
+    return new Date(ms).toLocaleString("zh-CN", {
+      hour12: false,
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit"
+    });
+  }
+
+  // utils/object.js
+  function pickOwn(source, keys) {
+    return Object.fromEntries(keys.filter((key) => Object.hasOwn(source, key)).map((key) => [key, source[key]]));
   }
 
   // src/client/model.js
@@ -45,15 +93,74 @@
   function initialData() {
     return {
       webhook: "",
+      webhookSet: false,
       webhookMasked: "",
       prompt: "",
       repositories: [],
       authors: [],
-      schedule: { enabled: true, mode: "daily", deadline: "17:00", askAheadMinutes: 30 },
+      schedule: { enabled: false, mode: "daily", deadline: "17:00", timezone: "Asia/Shanghai" },
       nextRunAt: null,
       deadlineAt: null,
       draftReady: false,
-      sentDate: null
+      sentDate: null,
+      sentToday: false
+    };
+  }
+  var RUNTIME_FIELDS = ["webhookSet", "webhookMasked", "nextRunAt", "deadlineAt", "draftReady", "sentDate", "sentToday", "lastRunAt", "lastResult"];
+  function runtimePatch(result) {
+    return pickOwn(result, RUNTIME_FIELDS);
+  }
+  function validateRuntime(result) {
+    for (const key of ["webhookSet", "draftReady", "sentToday"]) {
+      if (Object.hasOwn(result, key)) assertResponseField(typeof result[key] === "boolean", key);
+    }
+    for (const key of ["nextRunAt", "deadlineAt", "lastRunAt"]) {
+      if (Object.hasOwn(result, key)) assertResponseField(result[key] === null || typeof result[key] === "number" && Number.isFinite(result[key]), key);
+    }
+    for (const key of ["webhookMasked", "sentDate", "lastResult"]) {
+      if (Object.hasOwn(result, key)) assertResponseField(typeof result[key] === "string" || key !== "webhookMasked" && result[key] === null, key);
+    }
+    return result;
+  }
+  function stateData(result) {
+    validateRuntime(result);
+    for (const key of ["repositories", "authors"]) {
+      assertResponseField(Array.isArray(result[key]) && result[key].every((item) => typeof item === "string"), key);
+    }
+    assertResponseField(typeof result.prompt === "string", "prompt");
+    assertResponseField(typeof result.webhookMasked === "string" && typeof result.webhookSet === "boolean", "webhook");
+    assertResponseField(typeof result.draftReady === "boolean", "draftReady");
+    const schedule = result.schedule;
+    assertResponseField(isJsonObject(schedule), "schedule");
+    assertResponseField(typeof schedule.enabled === "boolean", "schedule.enabled");
+    assertResponseField(["daily", "once"].includes(schedule.mode), "schedule.mode");
+    for (const key of ["time", "deadline", "timezone"]) {
+      if (Object.hasOwn(schedule, key)) assertResponseField(typeof schedule[key] === "string", `schedule.${key}`);
+    }
+    for (const key of ["time", "deadline"]) {
+      if (Object.hasOwn(schedule, key)) {
+        try {
+          parseTime(schedule[key]);
+        } catch {
+          assertResponseField(false, `schedule.${key}`);
+        }
+      }
+    }
+    if (Object.hasOwn(schedule, "timezone")) {
+      try {
+        validateTimezone(schedule.timezone);
+      } catch {
+        assertResponseField(false, "schedule.timezone");
+      }
+    }
+    const defaults = initialData();
+    return {
+      ...defaults,
+      ...runtimePatch(result),
+      prompt: result.prompt,
+      repositories: result.repositories,
+      authors: result.authors,
+      schedule: { ...defaults.schedule, ...schedule }
     };
   }
   function configBody(data) {
@@ -64,6 +171,37 @@
     return (result.text || "").trim();
   }
 
+  // src/client/api.js
+  var API = "/api/feishu-daily-report";
+  async function api(path, options = {}) {
+    const result = await fetchJson(API + path, { ...options, timeoutMs: path === "/preview" ? 18e4 : 3e4 }).catch((error) => {
+      if (error?.name === "TimeoutError") throw new Error("请求超时，服务器可能已完成操作；请重新读取状态确认，不要重复提交");
+      throw error;
+    });
+    if (path === "/state") return stateData(result);
+    assertResponseField(result.ok === true, `${path}.ok`);
+    validateRuntime(result);
+    const method = options.method || "GET";
+    if (path === "/preview" || path === "/draft" && method === "GET") {
+      assertResponseField(typeof result.text === "string", `${path}.text`);
+      if (path === "/draft") assertResponseField(typeof result.ready === "boolean", "draft.ready");
+    }
+    if (path === "/config") {
+      assertResponseField(typeof result.webhookMasked === "string", "config.webhookMasked");
+      assertResponseField(Object.hasOwn(result, "nextRunAt") && Object.hasOwn(result, "deadlineAt"), "config.schedule");
+    }
+    if (path === "/draft" && method === "POST") assertResponseField(Number.isInteger(result.chars) && result.chars >= 0, "draft.chars");
+    if (path === "/now") assertResponseField(typeof result.sessionId === "string" && result.sessionId.length > 0, "now.sessionId");
+    if (path === "/test") assertResponseField(isJsonObject(result.result) && result.result.code === 0, "test.result");
+    if (path === "/draft/send") {
+      assertResponseField(isJsonObject(result.result) && typeof result.result.ok === "boolean", "draft/send.result");
+      if (!result.result.ok && result.result.reason !== "already-sent") {
+        throw new Error(result.result.reason === "busy" ? "另一份日报正在发送，请稍后重读状态" : "日报未发送：" + (result.result.reason || "未知原因"));
+      }
+    }
+    return result;
+  }
+
   // utils/dom.js
   function resizeTextarea(element) {
     if (!element) return;
@@ -71,51 +209,157 @@
     element.style.height = element.scrollHeight + "px";
   }
 
-  // src/client/hooks.js
+  // utils/error.js
+  function errorMessage(error) {
+    return String(error?.message || error);
+  }
+
+  // utils/react.js
   function createUseAutoSizeTextarea(React) {
     return function useAutoSizeTextarea(value) {
-      const ref = React.useRef ? React.useRef(null) : { current: null };
+      const ref = React.useRef(null);
       React.useEffect(() => resizeTextarea(ref.current), [value]);
       return ref;
     };
   }
   function createUseAction(React) {
-    return function useAction(patch) {
+    return function useAction() {
       const [busy, setBusy] = React.useState("");
       const [status, setStatus] = React.useState("");
-      async function run(key, fn, okText, busyText) {
+      const active = React.useRef(null);
+      const mounted = React.useRef(false);
+      React.useEffect(() => {
+        mounted.current = true;
+        return () => {
+          mounted.current = false;
+          active.current = null;
+        };
+      }, []);
+      async function run(key, fn, okText, busyText, onSuccess) {
+        if (!mounted.current || active.current) return null;
+        const token = {};
+        active.current = token;
+        const current = () => mounted.current && active.current === token;
         setBusy(key);
         setStatus(busyText || "");
         try {
           const result = await fn();
-          setStatus(okText || "完成");
-          if (result && result.webhookMasked) patch({ webhookMasked: result.webhookMasked });
-          if (result && result.nextRunAt !== void 0) patch({ nextRunAt: result.nextRunAt });
+          if (!current()) return null;
+          const message = typeof okText === "function" ? okText(result) : okText || "完成";
+          try {
+            if (onSuccess) await onSuccess(result);
+          } catch (error) {
+            if (current()) setStatus(message + "；状态刷新失败：" + errorMessage(error) + "。请重新读取状态，不要重复提交");
+            return result;
+          }
+          if (current()) setStatus(message);
           return result;
         } catch (error) {
-          setStatus("失败：" + (error && error.message ? error.message : String(error)));
+          if (current()) setStatus("失败：" + errorMessage(error));
           return null;
         } finally {
-          setBusy("");
+          if (current()) {
+            active.current = null;
+            setBusy("");
+          }
         }
       }
       return { busy, status, setStatus, run };
     };
   }
 
-  // utils/time.js
-  function formatTime(ms) {
-    if (!ms) return "未安排";
-    return new Date(ms).toLocaleString("zh-CN", {
-      hour12: false,
-      month: "2-digit",
-      day: "2-digit",
-      hour: "2-digit",
-      minute: "2-digit"
-    });
+  // src/client/state.js
+  function createUseReportState(React) {
+    return function useReportState(busy) {
+      const [data, setData] = React.useState(initialData);
+      const [draftText, setDraftText] = React.useState("");
+      const [loaded, setLoaded] = React.useState(false);
+      const [error, setError] = React.useState("");
+      const mounted = React.useRef(false);
+      const initialized = React.useRef(false);
+      const requestId = React.useRef(0);
+      const configDirty = React.useRef(false);
+      const draftDirty = React.useRef(false);
+      const draftRevision = React.useRef(0);
+      const refresh = React.useCallback(async ({ draft = false, signal } = {}) => {
+        const id = ++requestId.current;
+        const revision = draftRevision.current;
+        const current = () => mounted.current && requestId.current === id;
+        const result = await api("/state", { signal }).catch((failure) => {
+          if (!current() || signal?.aborted) return null;
+          throw failure;
+        });
+        if (!result || !current()) return;
+        const hydrate = !initialized.current || !configDirty.current;
+        initialized.current = true;
+        setData((prev) => hydrate ? { ...result, webhook: prev.webhook } : { ...prev, ...runtimePatch(result) });
+        setLoaded(true);
+        setError("");
+        if (draft || result.draftReady && !draftDirty.current) {
+          const content = await api("/draft", { signal }).catch((failure) => {
+            if (!current() || signal?.aborted) return null;
+            throw failure;
+          });
+          if (!content || !current() || revision !== draftRevision.current) return;
+          setDraftText(content.text);
+          draftDirty.current = false;
+          setData((prev) => ({ ...prev, draftReady: content.ready }));
+        } else if (!draftDirty.current) {
+          setDraftText("");
+        }
+      }, []);
+      React.useEffect(() => {
+        mounted.current = true;
+        const controller = new AbortController();
+        refresh({ signal: controller.signal }).catch((failure) => {
+          if (mounted.current && !controller.signal.aborted) setError("读取配置失败：" + errorMessage(failure));
+        });
+        return () => {
+          mounted.current = false;
+          ++requestId.current;
+          controller.abort();
+        };
+      }, [refresh]);
+      React.useEffect(() => {
+        if (!loaded || busy) return;
+        const controller = new AbortController();
+        const update = () => refresh({ signal: controller.signal }).catch((failure) => {
+          if (mounted.current && !controller.signal.aborted) setError("状态刷新失败：" + errorMessage(failure));
+        });
+        const timer = setInterval(update, 15e3);
+        if (typeof window !== "undefined") window.addEventListener("focus", update);
+        return () => {
+          clearInterval(timer);
+          controller.abort();
+          if (typeof window !== "undefined") window.removeEventListener("focus", update);
+        };
+      }, [loaded, busy, refresh]);
+      function patch(next) {
+        configDirty.current = true;
+        setData((prev) => ({ ...prev, ...next }));
+      }
+      function editDraft(text) {
+        draftDirty.current = true;
+        ++draftRevision.current;
+        setDraftText(text);
+      }
+      function applyRuntime(result) {
+        if (!mounted.current) return;
+        ++requestId.current;
+        setData((prev) => ({ ...prev, ...runtimePatch(result) }));
+      }
+      function saved() {
+        if (!mounted.current) return;
+        configDirty.current = false;
+        setData((prev) => ({ ...prev, webhook: "" }));
+      }
+      return { data, patch, draftText, editDraft, loaded, error, refresh, applyRuntime, saved };
+    };
   }
 
   // src/client/components.js
+  var HOURS = Array.from({ length: 24 }, (_, index) => String(index).padStart(2, "0"));
+  var MINUTES = Array.from({ length: 60 }, (_, index) => String(index).padStart(2, "0"));
   function createFields(React) {
     const h = React.createElement;
     function Field(props) {
@@ -134,7 +378,7 @@
         onClick: props.onClick
       }, props.children);
     }
-    function RepositoryFields({ repositories, onToggle, onPick, picking }) {
+    function RepositoryFields({ repositories, onToggle, onPick, picking, disabled }) {
       return h(
         React.Fragment,
         null,
@@ -144,19 +388,29 @@
           return h(
             "label",
             { key: repo, className: "fdr-chip " + (on ? "fdr-chip-on" : "") },
-            h("input", { type: "checkbox", checked: on, onChange: () => onToggle(repo) }),
+            h("input", { type: "checkbox", checked: on, disabled, onChange: () => onToggle(repo) }),
             repo.split("/").pop()
           );
         })),
         h(
           "div",
           { className: "fdr-add" },
-          h(Button, { onClick: onPick, disabled: picking }, picking ? "正在选择目录…" : "选择目录…")
+          h(Button, { onClick: onPick, disabled: disabled || picking }, picking ? "正在选择目录…" : "选择目录…")
         )
       );
     }
-    function ScheduleFields({ data, onChange }) {
+    function ScheduleFields({ data, onChange, disabled }) {
       const schedule = data.schedule;
+      const current = String(schedule.deadline || schedule.time || "17:30");
+      let clock;
+      try {
+        clock = parseTime(current);
+      } catch {
+        clock = { hour: 17, minute: 30 };
+      }
+      const hour = String(clock.hour).padStart(2, "0");
+      const minute = String(clock.minute).padStart(2, "0");
+      const pick = (nextHour, nextMinute) => onChange({ deadline: `${nextHour}:${nextMinute}` });
       return h(
         "div",
         { className: "fdr-sched" },
@@ -164,74 +418,65 @@
           type: "button",
           role: "switch",
           className: "fdr-switch",
+          disabled,
+          "aria-label": "定时发送",
           "aria-checked": schedule.enabled ? "true" : "false",
           onClick: () => onChange({ enabled: !schedule.enabled })
         }, h("span", { className: "fdr-switch-thumb" })),
         h("span", { className: "fdr-label", style: { margin: 0 } }, "定时发送"),
         h(
           "select",
-          { className: "fdr-select", value: schedule.mode, onChange: (event) => onChange({ mode: event.target.value }) },
+          { className: "fdr-select", value: schedule.mode, disabled, "aria-label": "定时模式", onChange: (event) => onChange({ mode: event.target.value }) },
           h("option", { value: "daily" }, "每天"),
           h("option", { value: "once" }, "指定一次")
         ),
-        h("input", {
-          className: "fdr-input fdr-time",
-          type: "time",
-          value: schedule.deadline || schedule.time || "17:30",
-          onChange: (event) => onChange({ deadline: event.target.value })
-        }),
-        h("span", { className: "fdr-hint" }, "前"),
-        h(
-          "select",
-          {
-            className: "fdr-select",
-            value: String(schedule.askAheadMinutes || 30),
-            onChange: (event) => onChange({ askAheadMinutes: Number(event.target.value) })
-          },
-          h("option", { value: "15" }, "15 分钟"),
-          h("option", { value: "30" }, "30 分钟"),
-          h("option", { value: "60" }, "60 分钟"),
-          h("option", { value: "120" }, "2 小时")
-        ),
-        h("span", { className: "fdr-hint" }, "弹草稿给你改；不回复到点自动发"),
+        // 浏览器原生时间框按系统区域显示，12 小时制下 17:00 会看成凌晨 5 点；改用 24 小时制下拉。
+        h("select", {
+          className: "fdr-select fdr-time",
+          "aria-label": "发送小时",
+          value: hour,
+          disabled,
+          onChange: (event) => pick(event.target.value, minute)
+        }, HOURS.map((value) => h("option", { key: value, value }, value))),
+        h("span", { className: "fdr-hint" }, ":"),
+        h("select", {
+          className: "fdr-select fdr-time",
+          "aria-label": "发送分钟",
+          value: minute,
+          disabled,
+          onChange: (event) => pick(hour, event.target.value)
+        }, MINUTES.map((value) => h("option", { key: value, value }, value))),
+        h("span", { className: "fdr-hint" }, "到点自动发送"),
         h(
           "span",
           { className: "fdr-next" },
-          "询问 " + formatTime(data.nextRunAt) + " · 兜底 " + formatTime(data.deadlineAt) + (data.sentDate ? " · 今日已发" : data.draftReady ? " · 草稿已就绪" : "")
+          "下次发送 " + formatTime(data.deadlineAt) + (data.sentToday ? " · 今日已发" : data.draftReady ? " · 草稿已就绪" : "")
         )
       );
     }
-    function DraftEditor({ text, onChange, onSend, onReload, busy }) {
+    function ReportTextEditor({ label, hint, text, onChange, disabled, children }) {
       return h(
         "div",
         { className: "fdr-draft" },
-        h("div", { className: "fdr-label" }, "待确认草稿", h("span", { className: "fdr-hint" }, "可直接改，改完点发送")),
-        h("textarea", { className: "fdr-textarea fdr-draft-text", value: text, onChange: (event) => onChange(event.target.value) }),
-        h(
-          "div",
-          { className: "fdr-actions" },
-          h(Button, { primary: true, disabled: busy === "draft-send", onClick: onSend }, "发送这份草稿"),
-          h(Button, { onClick: onReload }, "重新读取")
-        )
+        h("div", { className: "fdr-label" }, label, h("span", { className: "fdr-hint" }, hint)),
+        h("textarea", { className: "fdr-textarea fdr-draft-text", "aria-label": label, value: text, disabled, onChange: (event) => onChange(event.target.value) }),
+        h("div", { className: "fdr-actions" }, children)
       );
     }
-    function PreviewPanel({ text, onChange, onSend, onSave, busy }) {
+    function DraftEditor({ text, onChange, onSend, onReload, disabled, sent }) {
       return h(
-        "div",
-        { className: "fdr-draft" },
-        h(
-          "div",
-          { className: "fdr-label" },
-          "日报预览",
-          h("span", { className: "fdr-hint" }, "不满意可以直接改，改完点发送；不改就是这份发出去")
-        ),
-        h("textarea", { className: "fdr-textarea fdr-draft-text", value: text, onChange: (event) => onChange(event.target.value) }),
-        h(
-          "div",
-          { className: "fdr-actions" },
-          h(Button, { primary: true, disabled: busy === "preview-send", onClick: onSend }, "发送这份预览"),
-          h(Button, { disabled: busy === "preview-save", onClick: onSave }, "存为待确认草稿")
-        )
+        ReportTextEditor,
+        { label: "待确认草稿", hint: "可直接改，改完点发送", text, onChange, disabled },
+        h(Button, { primary: true, disabled: disabled || sent || !text.trim(), onClick: onSend }, "发送这份草稿"),
+        h(Button, { disabled, onClick: onReload }, "重新读取")
+      );
+    }
+    function PreviewPanel({ text, onChange, onSend, onSave, disabled, sent }) {
+      return h(
+        ReportTextEditor,
+        { label: "日报预览", hint: "不满意可以直接改，改完点发送；不改就是这份发出去", text, onChange, disabled },
+        h(Button, { primary: true, disabled: disabled || sent || !text.trim(), onClick: onSend }, "发送这份预览"),
+        h(Button, { disabled: disabled || !text.trim(), onClick: onSave }, "存为待确认草稿")
       );
     }
     return { Field, Button, RepositoryFields, ScheduleFields, DraftEditor, PreviewPanel };
@@ -244,65 +489,65 @@
     const { Field, Button, RepositoryFields, ScheduleFields, DraftEditor, PreviewPanel } = createFields(React);
     const useAction = createUseAction(React);
     const useAutoSizeTextarea = createUseAutoSizeTextarea(React);
+    const useReportState = createUseReportState(React);
     function Page() {
-      const [data, setData] = React.useState(initialData());
-      const [preview, setPreview] = React.useState("");
-      const [draftText, setDraftText] = React.useState("");
-      function patch(next) {
-        setData((prev) => ({ ...prev, ...next }));
-      }
-      const { busy, status, setStatus, run } = useAction(patch);
+      const [preview, setPreview] = React.useState(null);
+      const { busy, status, setStatus, run } = useAction();
+      const { data, patch, draftText, editDraft, loaded, error, refresh, applyRuntime, saved } = useReportState(busy);
       const promptRef = useAutoSizeTextarea(data.prompt);
-      React.useEffect(() => {
-        api("/state").then((result) => {
-          setData(result);
-          if (result.draftReady) return api("/draft").then((draft) => setDraftText(draft.text || ""));
-        }).catch((error) => setStatus("读取配置失败：" + error.message));
-      }, []);
+      const blocked = Boolean(busy) || !loaded;
+      function mutate(key, path, body, message, { draft = false, config = false } = {}) {
+        return run(key, () => api(path, { method: "POST", body }), message, "正在处理…", async (result) => {
+          applyRuntime(result);
+          if (config) saved();
+          await refresh({ draft });
+        });
+      }
       function reloadDraft() {
-        return api("/draft").then((result) => {
-          setDraftText(result.text || "");
-          patch({ draftReady: Boolean(result.ready) });
-        }).catch((error) => setStatus("读取草稿失败：" + error.message));
+        return run("draft-load", () => refresh({ draft: true }), "草稿已重新读取", "正在读取草稿…");
       }
       function save() {
-        return run("save", () => api("/config", { method: "POST", body: configBody(data) }), "配置已保存");
+        return mutate("save", "/config", configBody(data), "配置已保存", { config: true });
       }
       function pickRepo() {
         if (!pickDirectory) {
           setStatus("当前环境不支持目录选择，请在 DSH 桌面端使用");
-          return;
+          return null;
         }
-        return run("pick", () => pickDirectory(), "", "正在打开目录选择…").then((picked) => {
-          if (!picked) {
-            setStatus("已取消选择");
-            return;
-          }
-          if (data.repositories.includes(picked)) {
-            setStatus("这个目录已经在列表里了：" + picked);
-            return;
-          }
-          patch({ repositories: data.repositories.concat([picked]) });
-          setStatus("已添加：" + picked + "（记得点「保存配置」）");
+        return run(
+          "pick",
+          pickDirectory,
+          (picked) => !picked ? "已取消选择" : data.repositories.includes(picked) ? "这个目录已经在列表里了：" + picked : "",
+          "正在打开目录选择…"
+        ).then((picked) => {
+          if (!picked || data.repositories.includes(picked)) return null;
+          const next = data.repositories.concat([picked]);
+          patch({ repositories: next });
+          return mutate("save", "/config", configBody({ ...data, repositories: next }), "已添加并保存：" + picked, { config: true });
         });
       }
       function previewReport() {
         return run(
           "preview",
-          () => api("/preview", { method: "POST", body: {} }),
-          "预览已生成（未发送），可以直接改",
-          "正在收集提交并生成日报文案，约 20–60 秒…"
-        ).then((result) => {
-          if (result) setPreview(formatPreview(result));
-        });
+          async () => {
+            if (draftText.trim()) return { text: draftText, fromDraft: true };
+            const draft = await api("/draft");
+            if (draft.ready) return { text: draft.text, fromDraft: true };
+            return api("/preview", { method: "POST", body: {} });
+          },
+          (result) => result.fromDraft ? "已显示当天生成的草稿（未发送），可以直接改" : "预览已生成（未发送），可以直接改",
+          "正在收集提交并生成日报文案，约 20–60 秒…",
+          (result) => setPreview(formatPreview(result))
+        );
       }
+      const sendMessage = (label) => (result) => result.result.reason === "already-sent" ? "今日日报已经发送，无需重复发送" : label;
       function sendPreview() {
-        return run("preview-send", () => api("/draft/send", { method: "POST", body: { text: preview } }), "预览已发送");
+        return mutate("preview-send", "/draft/send", { text: preview }, sendMessage("预览已发送"));
       }
       function savePreviewAsDraft() {
-        return run("preview-save", () => api("/draft", { method: "POST", body: { text: preview } }), "已存为待确认草稿");
+        return mutate("preview-save", "/draft", { text: preview }, "已存为待确认草稿", { draft: true });
       }
-      const connected = Boolean(data.webhookSet || data.webhook);
+      const connected = data.webhookSet;
       return h(
         "div",
         { className: "fdr-page" },
@@ -328,6 +573,8 @@
               type: "password",
               placeholder: data.webhookMasked || "https://open.feishu.cn/open-apis/bot/v2/hook/…",
               value: data.webhook,
+              disabled: blocked,
+              "aria-label": "机器人 Webhook",
               onChange: (event) => patch({ webhook: event.target.value })
             })
           ),
@@ -339,6 +586,8 @@
               ref: promptRef,
               placeholder: "例如：按项目分组，4 段以内，写清做了什么、解决了什么问题、带来什么价值",
               value: data.prompt,
+              disabled: blocked,
+              "aria-label": "日报提示词",
               onChange: (event) => patch({ prompt: event.target.value })
             })
           ),
@@ -347,32 +596,36 @@
             repositories: data.repositories,
             onPick: pickRepo,
             picking: busy === "pick",
+            disabled: blocked,
             onToggle: (repo) => patch({ repositories: toggleItem(data.repositories, repo) })
           }),
           h("div", { className: "fdr-sep" }),
-          h(ScheduleFields, { data, onChange: (next) => patch({ schedule: { ...data.schedule, ...next } }) }),
+          h(ScheduleFields, { data, disabled: blocked, onChange: (next) => patch({ schedule: { ...data.schedule, ...next } }) }),
           h(
             "div",
             { className: "fdr-actions" },
-            h(Button, { primary: true, disabled: busy === "save", onClick: save }, "保存配置"),
-            h(Button, { disabled: busy === "test", onClick: () => run("test", () => api("/test", { method: "POST", body: {} }), "测试消息已发出") }, "测试 Webhook"),
-            h(Button, { disabled: busy === "preview", onClick: previewReport }, "预览提交"),
-            h(Button, { primary: true, disabled: busy === "now", onClick: () => run("now", () => api("/now", { method: "POST", body: {} }), "已在后台新会话中生成并发送") }, "立即生成并发送")
+            h(Button, { primary: true, disabled: blocked, onClick: save }, "保存配置"),
+            h(Button, { disabled: blocked || !connected, onClick: () => run("test", () => api("/test", { method: "POST", body: {} }), "测试消息已发出") }, "测试 Webhook"),
+            h(Button, { disabled: blocked, onClick: previewReport }, "预览提交"),
+            h(Button, { primary: true, disabled: blocked || !connected || data.sentToday, onClick: () => mutate("now", "/now", {}, "已在后台新会话中生成并发送") }, "立即生成并发送"),
+            h(Button, { disabled: Boolean(busy), onClick: () => run("state-load", () => refresh(), "状态已重新读取", "正在读取状态…") }, "重新读取状态")
           ),
           data.draftReady || draftText ? h(DraftEditor, {
             text: draftText,
-            busy,
-            onChange: setDraftText,
+            disabled: blocked,
+            sent: data.sentToday,
+            onChange: editDraft,
             onReload: reloadDraft,
-            onSend: () => run("draft-send", () => api("/draft/send", { method: "POST", body: { text: draftText } }), "草稿已发送")
+            onSend: () => mutate("draft-send", "/draft/send", { text: draftText }, sendMessage("草稿已发送"))
           }) : null,
-          status ? h("div", { className: "fdr-hint", style: { color: status.indexOf("失败") === 0 ? "#d92d20" : "var(--dsw-alias-state-success-primary,#17803d)" } }, status) : null,
-          preview ? h(PreviewPanel, {
+          error || status || !loaded ? h("div", { className: "fdr-hint", role: "status", style: { color: error || /失败/.test(status) ? "#d92d20" : "var(--dsw-alias-state-success-primary,#17803d)" } }, error || status || "正在读取配置…") : null,
+          preview !== null ? h(PreviewPanel, {
             text: preview,
             onChange: setPreview,
             onSend: sendPreview,
             onSave: savePreviewAsDraft,
-            busy
+            disabled: blocked,
+            sent: data.sentToday
           }) : null
         )
       );
@@ -410,7 +663,7 @@
     ".fdr-switch-thumb{position:absolute;top:3px;left:3px;width:13px;height:13px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.25);transition:transform .15s ease;}",
     '.fdr-switch[aria-checked="true"] .fdr-switch-thumb{transform:translateX(17px);}',
     ".fdr-select{height:32px;border:1px solid var(--dsw-alias-border-l1);border-radius:8px;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);font-size:12.5px;padding:0 8px;font-family:inherit;}",
-    ".fdr-time{width:92px;}",
+    ".fdr-time{width:62px;}",
     ".fdr-next{font-size:11px;color:var(--dsw-alias-label-secondary);}",
     ".fdr-actions{display:flex;gap:7px;flex-wrap:wrap;}",
     ".fdr-btn{appearance:none;-webkit-appearance:none;height:30px;padding:0 12px;border-radius:7px;font:inherit;font-size:12px;font-weight:500;cursor:pointer;border:1px solid transparent;white-space:nowrap;}",
@@ -440,6 +693,8 @@
           inject: ["slots"],
           apply: function(ctx) {
             const pickDirectory = function() {
+              const desktop = globalThis.__DSH_DIRECTORY_PICKER__;
+              if (desktop && typeof desktop.pick === "function") return desktop.pick();
               const workspace = typeof ctx.get === "function" ? ctx.get("uiWorkspace") : void 0;
               if (!workspace || typeof workspace.pickDirectory !== "function") {
                 return Promise.reject(new Error("当前环境不支持目录选择，请在 DSH 桌面端使用"));

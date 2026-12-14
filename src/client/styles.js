@@ -27,7 +27,7 @@ export const CSS = [
   '.fdr-switch-thumb{position:absolute;top:3px;left:3px;width:13px;height:13px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.25);transition:transform .15s ease;}',
   '.fdr-switch[aria-checked="true"] .fdr-switch-thumb{transform:translateX(17px);}',
   '.fdr-select{height:32px;border:1px solid var(--dsw-alias-border-l1);border-radius:8px;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);font-size:12.5px;padding:0 8px;font-family:inherit;}',
-  '.fdr-time{width:92px;}',
+  '.fdr-time{width:62px;}',
   '.fdr-next{font-size:11px;color:var(--dsw-alias-label-secondary);}',
   '.fdr-actions{display:flex;gap:7px;flex-wrap:wrap;}',
   '.fdr-btn{appearance:none;-webkit-appearance:none;height:30px;padding:0 12px;border-radius:7px;font:inherit;font-size:12px;font-weight:500;cursor:pointer;border:1px solid transparent;white-space:nowrap;}',
