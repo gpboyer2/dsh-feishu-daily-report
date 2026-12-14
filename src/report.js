@@ -21,10 +21,12 @@ export function newSession(ctx, title, promptText) {
       stage = 'rename'
       try { await controller.rename({ sessionId, title }) } catch { /* 命名失败不影响发送 */ }
       stage = 'prompt'
+      // 宿主把 sessionController 包成了远程代理，prompt 的第二个参数是必填的取消信号；
+      // 不传就会在 signal.throwIfAborted() 处崩（Cannot read properties of undefined）。
       await controller.prompt({
         requestId: randomUUID(), sessionId, mode: 'queue',
         content: [{ type: 'text', text: promptText }],
-      })
+      }, new AbortController().signal)
       return sessionId
     } catch (error) {
       const detail = `[${stage}] ${error && error.stack ? error.stack : String(error)}`
