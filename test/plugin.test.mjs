@@ -28,7 +28,7 @@ const server = http.createServer((req, res) => {
 await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
 const port = server.address().port
 
-const original = JSON.parse(fs.readFileSync(path.join(ROOT, 'config.json'), 'utf8'))
+const original = JSON.parse(fs.readFileSync(path.join(ROOT, 'config.example.json'), 'utf8'))
 fs.writeFileSync(configPath, JSON.stringify({ ...original, webhook: `http://127.0.0.1:${port}/hook`, schedule: { enabled: false, mode: 'daily', time: '17:00', deadline: '17:30', askAheadMinutes: 30 } }, null, 2))
 process.env.CC_DR_CONFIG = configPath
 process.env.CC_DR_STATE_DIR = stateDir
@@ -210,6 +210,24 @@ test('same date sends once; no-mark never consumes the slot', async () => {
   assert.equal(testSend.marked, false)
   const realSend = await sendViaCli('2026-12-12')
   assert.equal(realSend.ok, true)
+})
+
+test('concurrent CLI sends preserve the single-delivery file lock', async () => {
+  const before = received.length
+  const results = await Promise.all([sendViaCli('2030-01-01'), sendViaCli('2030-01-01')])
+  assert.equal(results.filter((result) => result.ok).length, 1)
+  assert.equal(results.filter((result) => result.reason === 'already-sent').length, 1)
+  assert.equal(received.length, before + 1)
+})
+
+test('config routes preserve JSON and validation error boundaries', async () => {
+  const route = routes.get('/api/feishu-daily-report/config')
+  const response = await route.fetch(new Request('http://local/api/feishu-daily-report/config', { method: 'POST', body: 'not-json' }))
+  assert.equal(response.status, 400)
+  assert.match((await response.json()).error, /请求体不是合法的 JSON/)
+  const invalid = await call('config', 'POST', { schedule: { mode: 'bad' } })
+  assert.equal(invalid.status, 400)
+  assert.match((await invalid.json()).error, /定时模式/)
 })
 
 test('missing config is seeded from config.example.json', async () => {
