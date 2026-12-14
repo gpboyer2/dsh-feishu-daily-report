@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto'
 import { runJsonScript } from '../utils/process.js'
 import { readHostConfig } from './config.js'
 import { draftPath, draftReady } from './draft.js'
-import { HOME, CONFIG_PATH, COLLECT, SEND } from './paths.js'
+import { HOME, CONFIG_PATH, COLLECT, SEND, PLUGIN_STATE_DIR } from './paths.js'
 
 export function newSession(ctx, title, promptText) {
   const controller = ctx.get('sessionController')
@@ -13,15 +13,28 @@ export function newSession(ctx, title, promptText) {
     throw new Error('sessionController 服务不可用，无法触发技能')
   }
   return (async () => {
-    const created = await controller.create({ cwd: HOME })
-    const sessionId = created?.sessionId
-    if (!sessionId) throw new Error('创建日报会话失败：没有返回 sessionId')
-    try { await controller.rename({ sessionId, title }) } catch { /* 命名失败不影响发送 */ }
-    await controller.prompt({
-      requestId: randomUUID(), sessionId, mode: 'queue',
-      content: [{ type: 'text', text: promptText }],
-    })
-    return sessionId
+    let stage = 'create'
+    try {
+      const created = await controller.create({ cwd: HOME })
+      const sessionId = created?.sessionId
+      if (!sessionId) throw new Error('没有返回 sessionId')
+      stage = 'rename'
+      try { await controller.rename({ sessionId, title }) } catch { /* 命名失败不影响发送 */ }
+      stage = 'prompt'
+      await controller.prompt({
+        requestId: randomUUID(), sessionId, mode: 'queue',
+        content: [{ type: 'text', text: promptText }],
+      })
+      return sessionId
+    } catch (error) {
+      const detail = `[${stage}] ${error && error.stack ? error.stack : String(error)}`
+      try {
+        fs.mkdirSync(PLUGIN_STATE_DIR, { recursive: true, mode: 0o700 })
+        fs.appendFileSync(path.join(PLUGIN_STATE_DIR, 'error.log'), `${new Date().toISOString()} ${detail}\n`)
+      } catch { /* 记录失败不影响报错 */ }
+      const reason = error && error.message ? error.message : String(error)
+      throw new Error(`开会话失败（${stage}）：${reason}`)
+    }
   })()
 }
 
