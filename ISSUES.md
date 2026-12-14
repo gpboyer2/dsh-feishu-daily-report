@@ -18,3 +18,7 @@
 | `utils/time.js:56` `zonedTimestamp` | 夏令时判据只核对时分、不核对年月日；整日被跳过的时区里，不存在的日期会静默落到相邻一天。实测 `zonedTimestamp('2011-12-30','17:30','Pacific/Apia')` 返回 2011-12-31 17:30 而不报错。 | 当前业务时区无此情形，但要支持任意时区需补日期核对；牵涉工具语义与回归，单独处理。 |
 | `src/collect.js:43` | 注释称「rebase 或 amend 过的旧提交不会混进当天日报」，但 `--since` 与 `%cd` 都按提交时间，rebase/amend 会把提交时间改成当天，旧工作反而会进入当天日报；注释与行为口径不符。 | 先确认产品口径：按提交时间还是作者时间归属日报，再决定改注释还是改取数。 |
 | 推送流程 | 三批提交直接推到 main 时，远端提示 `Bypassed rule violations`：PR 要求与 `PR Guard / pr-guard` 状态检查被绕过，CI 守卫没跑。 | 属流程隐患，需确认是否要求走 PR；本轮只记录。 |
+| `utils/file.js:130-139` `shouldTakeOver` | rename 把锁移到 trash 的瞬间 lockPath 不存在，等锁进程可用 `wx` 抢建新锁进入临界区，而原持锁者仍在 action 内；旧锁随后 linkSync 撞 EEXIST 作废。 | 互斥保证被打破，并发 `patchState` 读—合并—写会互相覆盖字段，send 锁场景可同日重复投递；需重设计接管协议，单独处理。 |
+| `utils/file.js:83-103` `isAbandoned` | 只凭锁文件里的 pid 判活（`process.kill(pid,0)`），不看 mtime/staleMs；token 未用于身份核对。pid 被复用或持锁者卡死时 `staleMs` 永不生效。 | 所有写操作每次等到 timeout 抛「文件锁被占用」，只能人工删锁；需补 token 核对与超时兜底，单独处理。 |
+| `scripts/send.mjs` 末尾 catch | `String(error?.message).includes('文件锁被占用')` 用字符串匹配当 busy 并 `exit(0)`。 | 任何含该字样的异常都会被吞成 busy，掩盖真实失败；内层 markSent 已自吞标记失败，外层仍脆弱，单独处理。 |
+| `src/routes.js:76-81` send 路由 | 仅当 body 带 text 时才 `assertCurrentDate`；旧客户端不带 text/draftDate 可直接发送。 | 发的仍是服务端当天草稿，风险低；为兼容性暂留，单独确认是否收紧。 |
