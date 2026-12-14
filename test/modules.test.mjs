@@ -64,11 +64,11 @@ test('card delivery preserves content and validates HTTP plus Feishu receipt cod
   await assert.rejects(postReportCard('https://example.test/hook', '标题', '正文'), /HTTP 502/)
 })
 
-test('client model emits only configuration fields and combines preview text with commit counts', () => {
+test('client model emits only configuration fields and keeps preview to the report body', () => {
   const data = initialData()
   data.lastResult = 'internal'
   assert.deepEqual(Object.keys(configBody(data)), ['webhook', 'prompt', 'repositories', 'authors', 'schedule'])
-  assert.equal(formatPreview({ text: ' 日报正文 ', repositories: [{ name: 'repo', commits: [1, 2] }] }), '日报正文\n\n——\nrepo：2 条')
+  assert.equal(formatPreview({ text: ' 日报正文 ', repositories: [{ name: 'repo', commits: [1, 2] }] }), '日报正文')
   assert.equal(formatPreview({ text: '今天没有提交' }), '今天没有提交')
   assert.notEqual(initialData().schedule, initialData().schedule)
 })

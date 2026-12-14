@@ -61,10 +61,7 @@
     return { webhook, prompt, repositories, authors, schedule };
   }
   function formatPreview(result) {
-    const stats = (result.repositories || []).map(
-      (repo) => (repo.name || "?") + "：" + (repo.commits || []).length + " 条" + (repo.error ? "（" + repo.error + "）" : "")
-    ).join("\n");
-    return (result.text || "").trim() + (stats ? "\n\n——\n" + stats : "");
+    return (result.text || "").trim();
   }
 
   // utils/dom.js
@@ -218,7 +215,7 @@
         )
       );
     }
-    function PreviewPanel({ text }) {
+    function PreviewPanel({ text, onChange, onSend, onSave, busy }) {
       return h(
         "div",
         { className: "fdr-draft" },
@@ -226,9 +223,15 @@
           "div",
           { className: "fdr-label" },
           "日报预览",
-          h("span", { className: "fdr-hint" }, "这就是「立即生成并发送」会发出去的正文，现在还没有发送")
+          h("span", { className: "fdr-hint" }, "不满意可以直接改，改完点发送；不改就是这份发出去")
         ),
-        h("pre", { className: "fdr-preview" }, text)
+        h("textarea", { className: "fdr-textarea fdr-draft-text", value: text, onChange: (event) => onChange(event.target.value) }),
+        h(
+          "div",
+          { className: "fdr-actions" },
+          h(Button, { primary: true, disabled: busy === "preview-send", onClick: onSend }, "发送这份预览"),
+          h(Button, { disabled: busy === "preview-save", onClick: onSave }, "存为待确认草稿")
+        )
       );
     }
     return { Field, Button, RepositoryFields, ScheduleFields, DraftEditor, PreviewPanel };
@@ -287,11 +290,17 @@
         return run(
           "preview",
           () => api("/preview", { method: "POST", body: {} }),
-          "预览已生成（未发送）",
+          "预览已生成（未发送），可以直接改",
           "正在收集提交并生成日报文案，约 20–60 秒…"
         ).then((result) => {
           if (result) setPreview(formatPreview(result));
         });
+      }
+      function sendPreview() {
+        return run("preview-send", () => api("/draft/send", { method: "POST", body: { text: preview } }), "预览已发送");
+      }
+      function savePreviewAsDraft() {
+        return run("preview-save", () => api("/draft", { method: "POST", body: { text: preview } }), "已存为待确认草稿");
       }
       const connected = Boolean(data.webhookSet || data.webhook);
       return h(
@@ -358,7 +367,13 @@
             onSend: () => run("draft-send", () => api("/draft/send", { method: "POST", body: { text: draftText } }), "草稿已发送")
           }) : null,
           status ? h("div", { className: "fdr-hint", style: { color: status.indexOf("失败") === 0 ? "#d92d20" : "var(--dsw-alias-state-success-primary,#17803d)" } }, status) : null,
-          preview ? h(PreviewPanel, { text: preview }) : null
+          preview ? h(PreviewPanel, {
+            text: preview,
+            onChange: setPreview,
+            onSend: sendPreview,
+            onSave: savePreviewAsDraft,
+            busy
+          }) : null
         )
       );
     }

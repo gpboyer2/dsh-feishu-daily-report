@@ -140,6 +140,7 @@ globalThis.fetch = async (url, init) => {
   if (path === '/preview') return jsonResponse({ ok: true, text: '今天补齐了预览接口，现在能看到会发出去的日报正文。', repositories: [{ name: 'software-factory', commits: [1, 2] }] })
   if (path === '/now') return jsonResponse({ ok: true })
   if (path === '/draft') return jsonResponse({ ready: false, text: '' })
+  if (path === '/draft/send') return jsonResponse({ ok: true, result: { ok: true } })
   return jsonResponse({ error: 'not found' }, 404)
 }
 
@@ -186,7 +187,8 @@ test('点击「测试 Webhook」有状态反馈', async () => {
   assert.ok(calls.some((c) => c.path === '/test' && c.method === 'POST'))
 })
 
-test('点击「预览提交」显示日报正文与仓库提交数', async () => {
+test('点击「预览提交」得到可编辑的日报正文，不含提交条数统计', async () => {
+  calls.length = 0
   const mini = createMiniReact()
   const { Page } = internals.createComponents(mini.React, { pickDirectory })
   const renderPage = () => mini.render(Page)
@@ -197,8 +199,22 @@ test('点击「预览提交」显示日报正文与仓库提交数', async () =>
   assert.doesNotThrow(() => button.props.onClick())
 
   tree = await settle(renderPage, Page)
-  assert.match(textOf(tree), /今天补齐了预览接口/, '预览区应显示日报正文')
-  assert.match(textOf(tree), /software-factory：2 条/)
+  const editor = find(tree, (node) => node.type === 'textarea' && node.props && String(node.props.className).includes('fdr-draft-text'))
+  assert.ok(editor, '预览应是可编辑的文本框')
+  assert.match(editor.props.value, /今天补齐了预览接口/, '文本框里应是日报正文')
+  assert.doesNotMatch(editor.props.value, /software-factory：2 条/, '预览里不应出现提交条数统计')
+  assert.doesNotMatch(editor.props.value, /——/, '预览里不应出现分隔线')
+  assert.doesNotThrow(() => editor.props.onChange({ target: { value: '我改过的日报正文' } }))
+
+  tree = await settle(renderPage, Page)
+  const send = buttonByText(tree, '发送这份预览')
+  assert.ok(send, '应有发送预览按钮')
+  assert.doesNotThrow(() => send.props.onClick())
+
+  tree = await settle(renderPage, Page)
+  const sent = calls.find((call) => call.path === '/draft/send')
+  assert.ok(sent, '应发出 /draft/send')
+  assert.match(String(sent.body), /我改过的日报正文/, '发送的应是编辑后的文本')
 })
 
 test('日报提示词框自动撑高，不出现滚动条', () => {

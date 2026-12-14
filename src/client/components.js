@@ -78,11 +78,15 @@ export function createFields(React) {
     )
   }
 
-  function PreviewPanel({ text }) {
+  function PreviewPanel({ text, onChange, onSend, onSave, busy }) {
     return h('div', { className: 'fdr-draft' },
       h('div', { className: 'fdr-label' }, '日报预览',
-        h('span', { className: 'fdr-hint' }, '这就是「立即生成并发送」会发出去的正文，现在还没有发送')),
-      h('pre', { className: 'fdr-preview' }, text)
+        h('span', { className: 'fdr-hint' }, '不满意可以直接改，改完点发送；不改就是这份发出去')),
+      h('textarea', { className: 'fdr-textarea fdr-draft-text', value: text, onChange: (event) => onChange(event.target.value) }),
+      h('div', { className: 'fdr-actions' },
+        h(Button, { primary: true, disabled: busy === 'preview-send', onClick: onSend }, '发送这份预览'),
+        h(Button, { disabled: busy === 'preview-save', onClick: onSave }, '存为待确认草稿')
+      )
     )
   }
 

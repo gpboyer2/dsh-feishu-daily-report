@@ -18,9 +18,7 @@ export function configBody(data) {
   return { webhook, prompt, repositories, authors, schedule }
 }
 
+/** 预览只放日报正文：提交条数是给开发者看的，不进汇报内容。 */
 export function formatPreview(result) {
-  const stats = (result.repositories || []).map((repo) =>
-    (repo.name || '?') + '：' + ((repo.commits || []).length) + ' 条' + (repo.error ? '（' + repo.error + '）' : '')
-  ).join('\n')
-  return (result.text || '').trim() + (stats ? '\n\n——\n' + stats : '')
+  return (result.text || '').trim()
 }

@@ -55,9 +55,17 @@ export function createComponents(React, options = {}) {
 
     function previewReport() {
       return run('preview', () => api('/preview', { method: 'POST', body: {} }),
-        '预览已生成（未发送）', '正在收集提交并生成日报文案，约 20–60 秒…').then((result) => {
+        '预览已生成（未发送），可以直接改', '正在收集提交并生成日报文案，约 20–60 秒…').then((result) => {
         if (result) setPreview(formatPreview(result))
       })
+    }
+
+    function sendPreview() {
+      return run('preview-send', () => api('/draft/send', { method: 'POST', body: { text: preview } }), '预览已发送')
+    }
+
+    function savePreviewAsDraft() {
+      return run('preview-save', () => api('/draft', { method: 'POST', body: { text: preview } }), '已存为待确认草稿')
     }
 
     const connected = Boolean(data.webhookSet || data.webhook)
@@ -101,7 +109,9 @@ export function createComponents(React, options = {}) {
           onSend: () => run('draft-send', () => api('/draft/send', { method: 'POST', body: { text: draftText } }), '草稿已发送'),
         }) : null,
         status ? h('div', { className: 'fdr-hint', style: { color: status.indexOf('失败') === 0 ? '#d92d20' : 'var(--dsw-alias-state-success-primary,#17803d)' } }, status) : null,
-        preview ? h(PreviewPanel, { text: preview }) : null
+        preview ? h(PreviewPanel, {
+          text: preview, onChange: setPreview, onSend: sendPreview, onSave: savePreviewAsDraft, busy,
+        }) : null
       )
     )
   }
