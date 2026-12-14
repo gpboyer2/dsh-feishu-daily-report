@@ -8,7 +8,7 @@
 ![Node.js](https://img.shields.io/badge/Node.js-22%2B-339933?style=flat-square&logo=node.js&logoColor=white)
 ![JavaScript](https://img.shields.io/badge/JavaScript-ESM-F7DF1E?style=flat-square&logo=javascript&logoColor=black)
 ![Cordis](https://img.shields.io/badge/Cordis-plugin-FF6B6B?style=flat-square)
-![tests](https://img.shields.io/badge/tests-13-brightgreen?style=flat-square)
+![tests](https://img.shields.io/badge/tests-42-brightgreen?style=flat-square)
 ![license](https://img.shields.io/badge/license-MIT-brightgreen?style=flat-square)
 
 一个 DeepSeek Harness（DSH）插件。它把「挑几个 Git 仓库 → 收集你本人的提交 → 按提示词组织日报 → 发到飞书机器人」做成一条定时流水线。到点不是闷头发，而是先生成草稿给你看、允许直接改全文；你一直不理，就在截止时间前用草稿自动发。
@@ -84,22 +84,45 @@ dsh plugin --profile <你的profile> add link:$PWD/dsh-feishu-daily-report
 ## 架构
 
 ```
-index.js              Host：配置、路由、两阶段定时器、会话触发、兜底发送
-client.js             Web：设置页的紧凑配置卡片与草稿编辑框
-scripts/collect.mjs   取数：各仓库本人当日提交，输出 JSON
-scripts/send.mjs      投递：interactive 卡片 + 同日幂等/文件锁
+index.js              Host 装配入口：技能注册、定时器生命周期、路由注册
+client.js             Web 单文件构建产物：保留宿主 ModuleLoader 加载方式
+utils/                按职责分组的公共工具：JSON、文件、HTTP、日期、CLI、进程、数组、DOM 等
+src/config.js         配置读取、首次生成、更新与字段校验
+src/state.js          Host 与发送脚本共用的状态读写、已发标记
+src/draft.js          草稿路径、读取、写入、就绪判断
+src/report.js         会话触发、草稿发送、连接测试、提交取数
+src/preview.js        正文预览：独立文件、等待写稳、不覆盖草稿
+src/scheduler.js      两阶段定时器：询问、兜底、重排与释放
+src/routes.js         设置页 API 及统一错误边界
+src/collect.js        Git 提交解析与跨仓库取数
+src/feishu.js         卡片组装、Webhook 投递与回执校验
+src/client/           Web 源码：装配、页面、组件、请求、hooks、模型、样式
+scripts/collect.mjs   取数 CLI：参数、结果输出与本地快照
+scripts/send.mjs      发送 CLI：输入、同日幂等/文件锁、调用卡片投递
 src/skill.js          技能提供者：SKILL.md 随插件分发，不依赖 ~/.dsh/skills
 SKILL.md              技能本体：取数 → 组织语言 → 发送的流程约定
-test/                 13 条测试，Webhook 用本地回环 mock，不出网
+test/                 工具、业务、客户端与 Host 回归；Webhook 用本地回环 mock
 ```
 
-## 测试
+### 模块边界
+
+- 通用函数放在 `utils/` 对应职责文件，直接引用具体模块，不放到一个大杂烩 `utils/index.js`。
+- 日报配置、草稿、会话、投递等业务留在 `src/`；工具层不反向依赖业务层。
+- 浏览器只引用不依赖 Node.js 的工具（HTTP、JSON、日期、数组、DOM）；文件、CLI、进程工具只用于 Host/脚本。
+- 页面负责组合与业务动作；Field、Button、仓库、定时、草稿及预览组件通过 props 接收数据和回调，反馈与自动高度逻辑由 hooks 复用。
+- 入口只装配，CLI 只处理输入输出与发送互斥；原 `index.js` 的公开导出保持兼容。
+
+## 开发与测试
 
 ```sh
+npm ci
+npm run build
 npm test
 ```
 
-13/13 通过：Host 七条路由、配置持久化、取数不误发、Webhook 卡片格式、客户端注册、插件自带技能提供者、截止时间顺延、同日幂等与文件锁、草稿编辑与发送、两阶段提示词、兜底发送。
+改 Web 页面或浏览器公共工具后，编辑 `src/client/` 或对应 `utils/`，再运行 `npm run build` 更新 `client.js`，不要直接修改构建产物。esbuild 只作为开发依赖；运行时仍使用宿主提供的 React，不引入新的运行时依赖。
+
+42 条回归覆盖：Host 七条路由、配置与错误边界、正文预览不误发、卡片回执、客户端按钮与提示词自动撑高、工具边界、技能提供者、截止时间顺延、并发发送文件锁、草稿编辑与发送、定时器释放。测试同时检查 `client.js` 与模块化源码构建结果完全一致；不依赖本机真实 `config.json`。
 
 ## 安全
 

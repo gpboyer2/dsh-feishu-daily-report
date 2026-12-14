@@ -8,7 +8,7 @@
 ![Node.js](https://img.shields.io/badge/Node.js-22%2B-339933?style=flat-square&logo=node.js&logoColor=white)
 ![JavaScript](https://img.shields.io/badge/JavaScript-ESM-F7DF1E?style=flat-square&logo=javascript&logoColor=black)
 ![Cordis](https://img.shields.io/badge/Cordis-plugin-FF6B6B?style=flat-square)
-![tests](https://img.shields.io/badge/tests-13-brightgreen?style=flat-square)
+![tests](https://img.shields.io/badge/tests-42-brightgreen?style=flat-square)
 ![license](https://img.shields.io/badge/license-MIT-brightgreen?style=flat-square)
 
 A DeepSeek Harness plugin that turns selected Git repositories into a daily report sent through a Feishu custom bot. It collects only your own commits, asks you to review the draft, and falls back to an automatic send at the deadline.
@@ -51,20 +51,39 @@ Edited from Settings → 飞书日报, persisted to `config.json` in the plugin 
 ## Layout
 
 ```
-index.js              host: config, routes, two-stage timers, fallback send
-client.js             web: compact settings card and draft editor
-scripts/collect.mjs   collect today's commits for configured authors
-scripts/send.mjs      interactive card, same-day idempotency and file lock
+index.js              host composition and plugin lifecycle
+client.js             generated single-file browser bundle for ModuleLoader
+utils/                focused JSON, file, HTTP, time, CLI, process, list and DOM helpers
+src/config.js         configuration persistence and editable-field validation
+src/state.js          shared Host/sender state and sent-date marking
+src/draft.js          draft storage and readiness
+src/report.js         sessions, draft delivery, connection tests and collection
+src/preview.js        isolated report preview and stable-file waiting
+src/scheduler.js      two-stage scheduling, rescheduling and disposal
+src/routes.js         settings API and error boundary
+src/collect.js        Git log parsing and multi-repository collection
+src/feishu.js         report cards, webhook delivery and receipt validation
+src/client/           entry, page, components, API, hooks, model and styles
+scripts/collect.mjs   collection CLI input/output and local snapshot
+scripts/send.mjs      delivery CLI input, same-day idempotency and file lock
 src/skill.js          bundled skill provider for SKILL.md
 SKILL.md              skill body shipped inside the plugin
-test/                 13 tests, webhook mocked on localhost
+test/                 utilities, modules, client and Host; localhost webhook mocks
 ```
 
-## Tests
+### Module boundaries
+
+Generic helpers live in focused `utils/` modules and never depend on report business modules. Browser code imports only browser-safe utilities; Node file/CLI/process helpers stay in the Host and scripts. Stateless UI components receive data and callbacks through props, while hooks share feedback and textarea sizing. The Host entry keeps its existing public exports.
+
+## Development and tests
 
 ```sh
-npm test   # 13/13
+npm ci
+npm run build
+npm test   # 42 tests
 ```
+
+Edit `src/client/` or its browser-safe utilities, then rebuild `client.js`; do not hand-edit the generated bundle. esbuild is a development-only dependency and React remains provided by the Host. Tests verify that the checked-in bundle matches the sources, cover concurrent delivery and timer disposal, and do not require a private local `config.json`.
 
 ## Security
 
