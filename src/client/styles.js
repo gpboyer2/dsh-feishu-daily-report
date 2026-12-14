@@ -12,6 +12,7 @@ export const CSS = [
   '.fdr-input,.fdr-textarea{width:100%;box-sizing:border-box;border:1px solid var(--dsw-alias-border-l1);border-radius:8px;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);font-size:12.5px;padding:7px 10px;outline:none;font-family:inherit;}',
   '.fdr-input{height:32px;}',
   '.fdr-textarea{min-height:64px;resize:vertical;line-height:1.55;}',
+  '.fdr-prompt{resize:none;overflow:hidden;}',
   '.fdr-input:focus,.fdr-textarea:focus{border-color:var(--dsw-alias-brand-primary,#2f7cf6);}',
   '.fdr-sep{height:1px;background:var(--dsw-alias-border-l1);}',
   '.fdr-repos{display:flex;flex-wrap:wrap;gap:6px;}',

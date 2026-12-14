@@ -27,6 +27,8 @@ function createMiniReact() {
 
   const React = {
     createElement(type, props, ...children) {
+      // 展开抽出的无状态组件，继续验证真实 DOM 按钮而非工厂节点。
+      if (typeof type === 'function') return type({ ...props, children: children.flat(Infinity) })
       const node = { type, props: props || {}, children: children.flat(Infinity) }
       // 模拟 React 的 ref：把节点挂到 ref.current，方便断言自动高度逻辑
       if (props && props.ref && typeof props.ref === 'object') props.ref.current = node
