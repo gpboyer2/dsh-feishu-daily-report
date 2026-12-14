@@ -11,18 +11,19 @@ export function previewPath(date) {
   return path.join(PLUGIN_STATE_DIR, `preview-${date}.md`)
 }
 
-export function invokePreview(ctx, config, date) {
+export function invokePreview(ctx, config, date, collected) {
   const file = previewPath(date)
   try { fs.unlinkSync(file) } catch { /* 没有旧预览文件 */ }
   const prompt = [
-    '调用技能 cc-feishu-daily-report，只生成日报预览，不要发送、不要弹窗、不要写草稿文件。',
+    '按下面的步骤直接执行，不要调用任何技能。',
     `配置文件：${CONFIG_PATH}`,
     `日期：${date}；署名：${displayName(config)}`,
     `日报提示词（格式、文风、条数一律以它为准）：\n${resolvePrompt(config) || '（未配置提示词）'}`,
-    '1. 用 collect 收集配置中仓库当日提交（只统计本人的提交）。',
+    `1. 下面是插件已经取好的当日提交，直接用它组织日报，不要再运行取数命令：\n${JSON.stringify(collected ?? {})}`,
     `2. 按上面的日报提示词把提交组织成日报正文，写入 ${file}。文件里只放这份日报正文本身，不要额外解释、不要包代码块。`,
     '3. 若所有仓库都没有提交，就在文件里写一行「今天没有提交」。',
     '4. 写完后回复一句话即可，不要重复正文。',
+    '5. 不要发送、不要弹窗、不要写草稿文件。',
   ].join('\n')
   return newSession(ctx, `飞书日报预览 · ${date}`, prompt)
 }

@@ -1,5 +1,5 @@
 // 插件自带的技能注册：技能随插件分发，删掉 ~/.dsh/skills 里的临时副本后，
-// 模型仍能从插件拿到同名技能。参照 dsh-schedule-later 的 provider 写法。
+// 模型仍能从插件拿到同名技能。SKILL.md 不在时由入口决定不注册，不把缺失文件抛给宿主。
 import { readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -9,6 +9,11 @@ export const SKILL_PROVIDER = 'dsh-feishu-daily-report'
 
 const BUNDLED_RANK = 600
 const INVOCATION = { modelInvocable: true, userInvocable: true }
+
+/** 随插件分发的技能文件位置。 */
+export function bundledSkillPath() {
+  return resolve(dirname(fileURLToPath(import.meta.url)), '../SKILL.md')
+}
 
 /** 拆出 SKILL.md 的 description 与正文。 */
 export function parseSkill(raw) {
@@ -22,7 +27,7 @@ export function parseSkill(raw) {
   return { description, content: text.slice(end + 5) }
 }
 
-export function dailyReportSkillProvider(path = resolve(dirname(fileURLToPath(import.meta.url)), '../SKILL.md')) {
+export function dailyReportSkillProvider(path = bundledSkillPath()) {
   const load = () => parseSkill(readFileSync(path, 'utf8'))
   const base = {
     name: SKILL_NAME,

@@ -1,20 +1,19 @@
 #!/usr/bin/env node
 /**
- * 把一段已经组织好的日报文本发到飞书自定义机器人 Webhook。
- * 用法：
- *   node send.mjs --text-file /tmp/report.md
- *   cat /tmp/report.md | node send.mjs --title "今日日报"
- *
+ * @file 把一段已经组织好的日报文本发到飞书自定义机器人 Webhook。
+ * 用法：node send.mjs --text-file <日报文件>；或 cat 日报 | node send.mjs --title "今日日报"
  * 幂等：同一天默认只发一次；--force 强制发；--no-mark 发送但不占用当天名额（测试用）。
+ * 状态文件读不出来时直接失败：宁可停发，也不把「读不到已发标记」当成「今天没发过」。
  */
 import fs from 'node:fs'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { arg, emit, readStdin } from '../utils/cli.js'
-import { dateInTimezone } from '../utils/time.js'
-import { sleep } from '../utils/async.js'
+import { withFileLockAsync } from '../utils/file.js'
+import { errorMessage } from '../utils/error.js'
 import { readConfig } from '../src/config.js'
 import { readState, markSent } from '../src/state.js'
+import { assertDate, businessDate } from '../src/schedule.js'
 import { PLUGIN_STATE_DIR as STATE_DIR } from '../src/paths.js'
 import { postReportCard } from '../src/feishu.js'
 
@@ -32,54 +31,41 @@ if (textFile) {
 text = text.trim()
 if (!text) throw new Error('日报内容为空，拒绝发送')
 
-const date = arg('date', dateInTimezone(config.schedule?.timezone))
+const date = assertDate(arg('date', businessDate(config)))
 const title = arg('title', `📮 今日工作日报 · ${date}`)
 const force = process.argv.includes('--force')
 const noMark = process.argv.includes('--no-mark')
+const alreadySent = () => !force && !noMark && readState().sentDate === date
 
-// 同一天只发一次：定时兜底与会话里用户确认可能同时到位，幂等防止发两份。
-if (!force && !noMark && readState().sentDate === date) {
+// 只发当天的日报：传错日期会绕过同日幂等；补发历史日期要显式加 --force。
+if (!force && date !== businessDate(config)) {
+  throw new Error(`只发送当天（${businessDate(config)}）的日报；补发 ${date} 请加 --force`)
+}
+
+if (alreadySent()) {
   emit({ ok: false, reason: 'already-sent', date })
   process.exit(0)
 }
 
-// 文件锁：两个进程同一秒抢发时，只让一个真正 POST。
+// 文件锁：两个进程同一秒抢发时只让一个真正 POST；持锁进程崩溃会被下一个进程接管。
 const lockPath = path.join(STATE_DIR, noMark ? `test-${randomUUID()}.lock` : `send-${date}.lock`)
-let lockFd = null
+let outcome
 try {
-  fs.mkdirSync(STATE_DIR, { recursive: true, mode: 0o700 })
-  lockFd = fs.openSync(lockPath, 'wx')
-} catch {
-  // 锁已存在：等对方最多 10 秒；期间若已标记发送，就按已发处理。
-  for (let i = 0; i < 20; i += 1) {
-    await sleep(500)
-    if (readState().sentDate === date) {
-      emit({ ok: false, reason: 'already-sent', date })
-      process.exit(0)
-    }
-  }
-  // 陈旧锁（例如上次进程崩溃）：超过 2 分钟就清掉重试一次。
-  try {
-    if (Date.now() - fs.statSync(lockPath).mtimeMs > 120000) {
-      fs.unlinkSync(lockPath)
-      lockFd = fs.openSync(lockPath, 'wx')
-    }
-  } catch { /* 忽略 */ }
-  if (lockFd === null) {
-    emit({ ok: false, reason: 'busy', date })
-    process.exit(0)
-  }
-}
-
-try {
-  if (!force && !noMark && readState().sentDate === date) {
-    emit({ ok: false, reason: 'already-sent', date })
-  } else {
+  outcome = await withFileLockAsync(lockPath, async () => {
+    if (alreadySent()) return { ok: false, reason: 'already-sent', date }
     const receipt = await postReportCard(webhook, title, text)
-    if (!noMark) markSent(date)
-    emit({ ok: true, ...receipt, chars: text.length, date, marked: !noMark })
-  }
-} finally {
-  try { if (lockFd !== null) fs.closeSync(lockFd) } catch { /* ignore */ }
-  try { fs.unlinkSync(lockPath) } catch { /* ignore */ }
+    if (noMark) return { ok: true, ...receipt, chars: text.length, date, marked: false }
+    try {
+      markSent(date)
+      return { ok: true, ...receipt, chars: text.length, date, marked: true }
+    } catch (error) {
+      // 卡片已经发出：如实报告「已投递但没标记」，调用方不要再重发。
+      return { ok: true, ...receipt, chars: text.length, date, marked: false, markError: errorMessage(error) }
+    }
+  })
+} catch (error) {
+  if (!String(error?.message).includes('文件锁被占用')) throw error
+  emit({ ok: false, reason: 'busy', date })
+  process.exit(0)
 }
+emit(outcome)

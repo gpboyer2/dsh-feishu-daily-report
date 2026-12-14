@@ -1,5 +1,6 @@
 /** Host 入口只负责插件装配；两阶段日报业务见 src/report.js、src/scheduler.js。 */
-import { dailyReportSkillProvider } from './src/skill.js'
+import { existsSync } from 'node:fs'
+import { bundledSkillPath, dailyReportSkillProvider } from './src/skill.js'
 import { createScheduler } from './src/scheduler.js'
 import { createRoutes, registerRoutes } from './src/routes.js'
 import { log } from './src/log.js'
@@ -12,7 +13,8 @@ export { invokeReview, invokeDirect, sendDraft } from './src/report.js'
 export { invokePreview } from './src/preview.js'
 
 export function apply(ctx) {
-  if (typeof ctx.inject === 'function') {
+  // 技能文件不在就不注册：会话提示词已自包含流程，不再依赖技能。
+  if (typeof ctx.inject === 'function' && existsSync(bundledSkillPath())) {
     try {
       ctx.inject(['skills'], (skillCtx) => {
         skillCtx.skills.registerProvider(() => dailyReportSkillProvider())

@@ -1,7 +1,7 @@
 import { errorMessage } from '../utils/error.js'
 import { json, readBody } from '../utils/http.js'
 import { readPublicState } from './status.js'
-import { readHostConfig as readConfig, writeConfig, configPatch } from './config.js'
+import { readHostConfig as readConfig, applyConfig } from './config.js'
 import { patchState } from './state.js'
 import { today, readDraft, writeDraft } from './draft.js'
 import { invokeDirect, sendDraft, sendTestCard, previewCollect } from './report.js'
@@ -9,6 +9,12 @@ import { invokePreview, waitForPreview } from './preview.js'
 import { log } from './log.js'
 
 const API = '/api/feishu-daily-report'
+
+/** 草稿与预览都归属业务日期：写入类请求必须带日期，且必须是今天，避免把昨天的编辑当今天发出去。 */
+function assertCurrentDate(body, date) {
+  if (typeof body.date !== 'string') throw new Error('缺少草稿日期 date，请重新读取草稿后再操作')
+  if (body.date !== date) throw new Error(`这份内容属于 ${body.date}，今天已是 ${date}；请重新读取后再发送`)
+}
 
 export function createRoutes(ctx, scheduleAll) {
   let previewRunning = false
@@ -21,7 +27,7 @@ export function createRoutes(ctx, scheduleAll) {
       path: `${API}/config`, methods: ['POST'],
       handler: async (request) => {
         const body = await readBody(request)
-        writeConfig(configPatch(body))
+        applyConfig(body)
         scheduleAll()
         return json({ ok: true, ...readPublicState() })
       },
@@ -39,7 +45,7 @@ export function createRoutes(ctx, scheduleAll) {
           const config = readConfig()
           const date = today(config)
           const stats = await previewCollect()
-          await invokePreview(ctx, config, date)
+          await invokePreview(ctx, config, date, stats)
           const text = await waitForPreview(date)
           return json({ ok: true, date, text, repositories: stats.repositories || [] })
         } finally {
@@ -57,6 +63,7 @@ export function createRoutes(ctx, scheduleAll) {
         }
         const body = await readBody(request)
         if (typeof body.text !== 'string') throw new Error('缺少 text')
+        assertCurrentDate(body, date)
         writeDraft(date, body.text)
         return json({ ok: true, date, chars: body.text.length, ...readPublicState() })
       },
@@ -68,10 +75,12 @@ export function createRoutes(ctx, scheduleAll) {
         const body = await readBody(request)
         if (Object.hasOwn(body, 'text')) {
           if (typeof body.text !== 'string' || !body.text.trim()) throw new Error('日报内容为空或不是文本，拒绝发送')
+          assertCurrentDate(body, date)
           writeDraft(date, body.text)
         }
         const result = await sendDraft(date)
-        patchState({ lastRunAt: Date.now(), lastResult: result.ok ? 'sent-by-user' : (result.reason || 'not-sent') })
+        const outcome = result.ok ? (result.marked === false ? 'sent-unmarked' : 'sent-by-user') : (result.reason || 'not-sent')
+        patchState({ lastRunAt: Date.now(), lastResult: outcome })
         return json({ ok: true, result, ...readPublicState() })
       },
     },

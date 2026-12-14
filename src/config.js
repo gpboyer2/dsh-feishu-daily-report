@@ -1,13 +1,14 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { readJson, writeJson, readTextIfExists, writeText } from '../utils/file.js'
+import { readJson, writeJson, readTextIfExists, writeText, withFileLock } from '../utils/file.js'
 import { isJsonObject } from '../utils/json.js'
-import { parseTime, validateTimezone } from '../utils/time.js'
 import { mergeUnique } from '../utils/array.js'
 import { pickOwn } from '../utils/object.js'
-import { CONFIG_PATH, PLUGIN_DIR } from './paths.js'
+import { parseSchedule } from './schedule.js'
+import { CONFIG_PATH, PLUGIN_DIR, PLUGIN_STATE_DIR } from './paths.js'
 
 const DEFAULT_PROMPT_FILE = 'prompt.txt'
+const CONFIG_LOCK = path.join(PLUGIN_STATE_DIR, 'config.lock')
 export const PROMPT_EXAMPLE_PATH = path.join(PLUGIN_DIR, `${DEFAULT_PROMPT_FILE}.example`)
 
 /** prompt 既可以是提示词正文，也可以是指向文本文件的路径（相对配置文件所在目录）。 */
@@ -15,6 +16,8 @@ export function promptFilePath(value) {
   const text = typeof value === 'string' ? value.trim() : ''
   if (!text || text.length > 260 || /[\r\n]/.test(text)) return null
   if (!/\.(txt|md|markdown|prompt)$/i.test(text)) return null
+  // 指针只限配置目录之内：不接受 .. 越界，也不接受绝对路径。
+  if (path.isAbsolute(text) || text.split(/[\\/]/).includes('..')) return null
   return path.resolve(path.dirname(CONFIG_PATH), text)
 }
 
@@ -22,12 +25,17 @@ export function promptFilePath(value) {
 export function resolvePrompt(config) {
   const value = typeof config?.prompt === 'string' ? config.prompt : ''
   const file = promptFilePath(value)
-  if (!file) return value
+  if (!file) {
+    const looksLikePath = /\.(txt|md|markdown|prompt)$/i.test(value.trim())
+    if (looksLikePath && (value.includes('..') || path.isAbsolute(value.trim()))) {
+      throw new Error(`提示词文件只能放在配置目录内：${value}`)
+    }
+    return value
+  }
   if (!fs.existsSync(file)) {
     const isDefault = file === path.resolve(path.dirname(CONFIG_PATH), DEFAULT_PROMPT_FILE)
     if (!isDefault || !fs.existsSync(PROMPT_EXAMPLE_PATH)) throw new Error(`提示词文件不存在：${file}`)
-    fs.mkdirSync(path.dirname(file), { recursive: true })
-    fs.copyFileSync(PROMPT_EXAMPLE_PATH, file)
+    writeText(file, readTextIfExists(PROMPT_EXAMPLE_PATH))
   }
   return readTextIfExists(file)
 }
@@ -38,8 +46,7 @@ export function readConfig({ seed = false } = {}) {
     if (!seed) throw new Error(`缺少配置文件：${CONFIG_PATH}`)
     const example = path.join(PLUGIN_DIR, 'config.example.json')
     if (!fs.existsSync(example)) throw new Error(`插件配置不存在：${CONFIG_PATH}`)
-    fs.mkdirSync(path.dirname(CONFIG_PATH), { recursive: true })
-    fs.copyFileSync(example, CONFIG_PATH)
+    writeJson(CONFIG_PATH, readJson(example))
   }
   const config = readJson(CONFIG_PATH)
   if (!isJsonObject(config)) throw new Error('配置必须是 JSON 对象')
@@ -50,6 +57,16 @@ export function readHostConfig() {
   return readConfig({ seed: true })
 }
 
+/** 随包示例里的仓库候选：页面未勾选的来源也来自这里，候选与样例只定义一次。 */
+export function exampleRepositories() {
+  try {
+    const example = readJson(path.join(PLUGIN_DIR, 'config.example.json'))
+    return Array.isArray(example?.repositories) ? example.repositories.filter((item) => typeof item === 'string') : []
+  } catch {
+    return []
+  }
+}
+
 /** 日报署名：优先取 authors 里的中文名，取不到就退回第一个作者。 */
 export function displayName(config) {
   const authors = (config.authors || []).filter(Boolean)
@@ -57,13 +74,15 @@ export function displayName(config) {
 }
 
 export function writeConfig(patch) {
-  const next = { ...readHostConfig(), ...patch }
-  writeJson(CONFIG_PATH, next)
-  return next
+  return withFileLock(CONFIG_LOCK, () => {
+    const next = { ...readHostConfig(), ...patch }
+    writeJson(CONFIG_PATH, next)
+    return next
+  })
 }
 
-/** 只接受设置页允许更新的字段，不用掩码覆盖真实 Webhook。 */
-export function configPatch(body) {
+/** 只校验并构造变更，不落盘；提示词写文件以意图返回，由 applyConfig 在全部校验通过后执行。 */
+export function configPatch(body, current = readHostConfig()) {
   if (!isJsonObject(body)) throw new Error('配置请求体必须是 JSON 对象')
   const patch = {}
   for (const key of ['webhook', 'prompt']) {
@@ -72,10 +91,11 @@ export function configPatch(body) {
   if (typeof body.webhook === 'string' && body.webhook.trim() && !body.webhook.includes('…')) {
     patch.webhook = body.webhook.trim()
   }
+  let promptWrite = null
   if (typeof body.prompt === 'string') {
     // 提示词指向文件时，设置页改的是文件内容，配置里只留指针；指向正文时照旧写配置。
-    const file = promptFilePath(readHostConfig().prompt)
-    if (file) writeText(file, body.prompt)
+    const file = promptFilePath(current.prompt)
+    if (file) promptWrite = { file, text: body.prompt }
     else patch.prompt = body.prompt
   }
   for (const key of ['repositories', 'authors']) {
@@ -85,20 +105,31 @@ export function configPatch(body) {
   }
   if (Object.hasOwn(body, 'schedule')) {
     if (!isJsonObject(body.schedule)) throw new Error('schedule 必须是 JSON 对象')
-    const merged = { enabled: false, mode: 'daily', deadline: '17:00', timezone: 'Asia/Shanghai', ...(readHostConfig().schedule || {}) }
-    Object.assign(merged, pickOwn(body.schedule, ['enabled', 'mode', 'time', 'deadline', 'timezone']))
-    // 提前量已从产品里去掉：草稿固定提前 30 分钟生成，旧配置里的字段不再写回。
-    delete merged.askAheadMinutes
-    if (typeof merged.enabled !== 'boolean') throw new Error('定时开关必须是布尔值')
-    if (!['daily', 'once'].includes(merged.mode)) throw new Error('定时模式只能是 daily 或 once')
-    for (const key of ['time', 'deadline']) {
-      if (merged[key] !== undefined) {
-        if (typeof merged[key] !== 'string') throw new Error(`${key} 格式应为 HH:mm`)
-        parseTime(merged[key])
-      }
-    }
-    try { validateTimezone(merged.timezone) } catch { throw new Error('定时时区无效') }
-    patch.schedule = merged
+    const incoming = pickOwn(body.schedule, ['enabled', 'mode', 'time', 'deadline', 'timezone'])
+    const merged = { ...parseSchedule(current.schedule), ...incoming }
+    // 只带 time 的旧请求按 time 改时间，不被已有 deadline 遮蔽。
+    if (incoming.time !== undefined && incoming.deadline === undefined) delete merged.deadline
+    // 规范化同时丢掉 askAheadMinutes：草稿固定提前 30 分钟生成。
+    patch.schedule = parseSchedule(merged)
   }
-  return patch
+  return { patch, promptWrite }
+}
+
+/** 先校验后落盘：任何一项不合法都抛错，此时配置与提示词文件都不会被改动。 */
+export function applyConfig(body) {
+  return withFileLock(CONFIG_LOCK, () => {
+    const current = readHostConfig()
+    const { patch, promptWrite } = configPatch(body, current)
+    const previous = promptWrite ? readTextIfExists(promptWrite.file) : ''
+    if (promptWrite) writeText(promptWrite.file, promptWrite.text)
+    const next = { ...current, ...patch }
+    try {
+      writeJson(CONFIG_PATH, next)
+    } catch (error) {
+      // 配置没写进去，提示词也要退回原样，不留半套变更。
+      if (promptWrite) { try { writeText(promptWrite.file, previous) } catch { /* 回滚失败只能如实报错 */ } }
+      throw error
+    }
+    return next
+  })
 }

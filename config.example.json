@@ -1,20 +1,11 @@
 {
   "webhook": "",
   "prompt": "./prompt.txt",
-  "authors": [
-    "qingguipeng",
-    "卿贵鹏"
-  ],
-  "repositories": [
-    "/Users/peng/Desktop/Project/software-factory",
-    "/Users/peng/Desktop/Project/software-factory-simba",
-    "/Users/peng/Desktop/Project/software-factory_classification-management",
-    "/Users/peng/Desktop/Project/software-factory_efficiency-UnitTestWeaver"
-  ],
+  "authors": [],
+  "repositories": [],
   "schedule": {
-    "enabled": true,
+    "enabled": false,
     "mode": "daily",
-    "time": "17:30",
     "deadline": "17:30",
     "timezone": "Asia/Shanghai"
   }
