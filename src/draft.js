@@ -1,5 +1,6 @@
 import path from 'node:path'
 import { readTextIfExists, writeText, PRIVATE_DIR_MODE } from '../utils/file.js'
+import { hasText } from '../utils/string.js'
 import { businessDate } from './schedule.js'
 import { PLUGIN_STATE_DIR } from './paths.js'
 
@@ -17,7 +18,7 @@ export function readDraft(date) {
 }
 
 export function draftReady(date) {
-  return Boolean(readDraft(date).trim())
+  return hasText(readDraft(date))
 }
 
 /** 当天没有可用草稿：调用方按「去生成」处理，不能当成投递失败。 */
