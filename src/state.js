@@ -8,6 +8,7 @@ import { writeJsonLocked } from '../utils/lock.js'
 import { isJsonObject } from '../utils/json.js'
 import { isBusinessDate } from '../utils/time.js'
 import { STATE_PATH, PLUGIN_STATE_DIR } from './paths.js'
+import { deliveredOn } from './delivery.js'
 
 const LOCK_PATH = path.join(PLUGIN_STATE_DIR, 'state.lock')
 
@@ -60,4 +61,9 @@ export function patchState(patch) {
 
 export function markSent(date) {
   return patchState({ sentDate: date, sentAt: Date.now() })
+}
+
+/** 当天是否已投递：投递凭证与状态标记任一成立即可，标记失败不会抹掉已投递事实。 */
+export function sentOn(date) {
+  return deliveredOn(date) || readState().sentDate === date
 }

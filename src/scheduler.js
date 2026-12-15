@@ -3,7 +3,7 @@ import { atTime, shiftDate, zonedTimestamp } from '../utils/time.js'
 import { readHostConfig as readConfig, writeConfig } from './config.js'
 import { normalizeSchedule } from './schedule.js'
 import { today, NoDraftError } from './draft.js'
-import { readState, patchState } from './state.js'
+import { readState, patchState, sentOn } from './state.js'
 import { invokeReview, invokeDirect, sendDraft } from './report.js'
 import { log } from './log.js'
 
@@ -42,7 +42,7 @@ export function createScheduler(ctx) {
         const config = readConfig()
         const latest = normalizeSchedule(config.schedule)
         if (latest.enabled && latest.mode === 'once') {
-          const delivered = readState().sentDate === date
+          const delivered = sentOn(date)
           if (delivered || today(config) !== date) {
             disableSchedule(latest)
             log('一次性定时结束：' + (delivered ? '确认已投递' : '跨业务日仍未投递'))
@@ -75,7 +75,7 @@ export function createScheduler(ctx) {
         return
       }
       const date = today(config)
-      const sent = readState().sentDate === date
+      const sent = sentOn(date)
       if (sent && schedule.mode === 'once') {
         // 一次性定时确认当天已投递：关掉，不再排明天。
         disableSchedule(schedule)
@@ -108,7 +108,7 @@ export function createScheduler(ctx) {
       try {
         const current = readConfig()
         const date = today(current)
-        if (readState().sentDate === date) {
+        if (sentOn(date)) {
           changes.lastResult = 'already-sent'
         } else {
           changes.lastSessionId = await invokeReview(ctx, current, date)

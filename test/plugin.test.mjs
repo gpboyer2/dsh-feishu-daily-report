@@ -37,6 +37,7 @@ process.env.CC_DR_STATE_DIR = stateDir
 process.env.NODE_USE_ENV_PROXY = '0'
 
 const { apply, atTime, invokeReview, sendDraft } = await import('../index.js')
+const { acquireDelivery, finalizeDelivery, abortDelivery } = await import('../src/delivery.js')
 
 const routes = new Map()
 const providers = []
@@ -194,6 +195,11 @@ async function todayOf() {
 
 function clearState() {
   fs.rmSync(path.join(stateDir, 'state.json'), { force: true })
+  // 投递凭证是新增的已投递事实，必须与状态文件一起清理，否则测试间串味。
+  if (!fs.existsSync(stateDir)) return
+  for (const name of fs.readdirSync(stateDir)) {
+    if (name.startsWith('delivery-') && name.endsWith('.json')) fs.rmSync(path.join(stateDir, name), { force: true })
+  }
 }
 
 async function sendViaCli(date, extra = []) {
@@ -336,6 +342,7 @@ test('空白发送不偷偷使用旧草稿，也不覆盖现有草稿', async ()
 })
 
 test('历史发送日期不会被快照标成今日已发，定时时间对所有操作回执一致', async () => {
+  clearState()
   const { writeState } = await import('../src/state.js')
   writeState({ sentDate: '1999-01-01' })
   const snapshot = await (await call('state')).json()
@@ -382,6 +389,7 @@ test('草稿与发送拒绝非当天的业务日期', async () => {
 })
 
 test('状态损坏或日期非法时发送脚本直接失败，不当成今天没发过', async () => {
+  clearState()
   const draft = path.join(tmp, 'draft-guard.md')
   fs.writeFileSync(draft, '测试日报正文\n', 'utf8')
   const send = (date) => execFileAsync(process.execPath, [
@@ -395,6 +403,48 @@ test('状态损坏或日期非法时发送脚本直接失败，不当成今天�
   await assert.rejects(send(date))
   fs.rmSync(path.join(stateDir, 'state.json'), { force: true })
   assert.equal(received.length, before, '两次失败都不能投递')
+})
+
+test('投递凭证让已投递事实独立于状态标记：标记丢失后仍判已发且拒绝重投', async () => {
+  clearState()
+  const date = await todayOf()
+  const webhook = `http://127.0.0.1:${port}/hook`
+  const draft = path.join(tmp, `draft-receipt-${date}.md`)
+  fs.writeFileSync(draft, '投递凭证回归正文\n', 'utf8')
+  const send = () => execFileAsync(process.execPath, [
+    path.join(ROOT, 'scripts/send.mjs'), '--text-file', draft, '--date', date, '--webhook', webhook,
+  ], { encoding: 'utf8' }).then(({ stdout }) => JSON.parse(stdout.trim()))
+  const first = await send()
+  assert.equal(first.ok, true)
+  assert.equal(first.delivered, true)
+  assert.equal(first.marked, true)
+  // 抹掉 state.json 里的标记，模拟「已投递但状态标记失败/丢失」——这正是原缺陷场景。
+  fs.rmSync(path.join(stateDir, 'state.json'), { force: true })
+  const snapshot = await (await call('state')).json()
+  assert.equal(snapshot.sentToday, true)
+  const second = await send()
+  assert.equal(second.ok, false)
+  assert.equal(second.reason, 'already-sent')
+})
+
+test('投递凭证串行化并发投递：pending 期间排队，定案后拒绝，force 才覆盖', async () => {
+  clearState()
+  const date = '2026-12-19'
+  const first = await acquireDelivery(date)
+  assert.equal(first.ok, true)
+  // 第一份还 pending（POST 未定案）时，第二份不能拿到投递权，只能排队。
+  const blocked = await Promise.race([
+    acquireDelivery(date).then(() => 'acquired'),
+    new Promise((resolve) => setTimeout(() => resolve('queued'), 120)),
+  ])
+  assert.equal(blocked, 'queued')
+  finalizeDelivery(date, first.token)
+  const afterDelivered = await acquireDelivery(date)
+  assert.equal(afterDelivered.ok, false)
+  assert.equal(afterDelivered.reason, 'already-sent')
+  const forced = await acquireDelivery(date, { force: true })
+  assert.equal(forced.ok, true)
+  abortDelivery(date, forced.token)
 })
 
 test.after(() => {

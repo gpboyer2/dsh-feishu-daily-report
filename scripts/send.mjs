@@ -8,14 +8,12 @@
  */
 import fs from 'node:fs'
 import path from 'node:path'
-import { randomUUID } from 'node:crypto'
 import { arg, emit, readStdin } from '../utils/cli.js'
-import { withFileLockAsync, LockBusyError } from '../utils/lock.js'
 import { errorMessage } from '../utils/error.js'
 import { readConfig } from '../src/config.js'
-import { readState, markSent } from '../src/state.js'
+import { readState, markSent, sentOn } from '../src/state.js'
+import { acquireDelivery, finalizeDelivery, abortDelivery } from '../src/delivery.js'
 import { assertDate, businessDate } from '../src/schedule.js'
-import { PLUGIN_STATE_DIR as STATE_DIR } from '../src/paths.js'
 import { stripLineIndent } from '../utils/string.js'
 import { postReportText } from '../src/feishu.js'
 
@@ -37,7 +35,8 @@ async function main() {
   const date = assertDate(arg('date', businessDate(config)))
   const force = process.argv.includes('--force')
   const noMark = process.argv.includes('--no-mark')
-  const alreadySent = () => !force && !noMark && readState().sentDate === date
+  // 测试消息不占当天名额：既不看已投递事实，也不碰投递凭证。
+  const alreadySent = () => !force && !noMark && sentOn(date)
 
   // 只发当天的日报：传错日期会绕过同日幂等；补发历史日期要显式加 --force。
   if (!force && date !== businessDate(config)) {
@@ -49,32 +48,40 @@ async function main() {
     return
   }
 
-  // 文件锁：两个进程同一秒抢发时只让一个真正 POST；持锁进程崩溃或租约过期会被下一个进程接管。
-  const lockPath = path.join(STATE_DIR, noMark ? `test-${randomUUID()}.lock` : `send-${date}.lock`)
-  let outcome
+  // 投递凭证串行化投递：拿到令牌才 POST，POST 在锁外执行。
+  let claim = null
   try {
-    outcome = await withFileLockAsync(lockPath, async (guard) => {
-      guard()
-      if (alreadySent()) return { ok: false, reason: 'already-sent', date }
-      guard()
-      const receipt = await postReportText(webhook, text)
-      // 投递成功后无条件标记 sentDate，是否易主不影响已投递事实。
-      const delivered = true
-      if (noMark) return { ok: true, ...receipt, chars: text.length, date, delivered, marked: false }
-      try {
-        markSent(date)
-        return { ok: true, ...receipt, chars: text.length, date, delivered, marked: true }
-      } catch (error) {
-        // 标记失败（状态文件损坏等）如实报告，但 delivered 让调用方认定已投递，绝不重投。
-        return { ok: true, ...receipt, chars: text.length, date, delivered, marked: false, markError: errorMessage(error) }
+    if (!noMark) {
+      claim = await acquireDelivery(date, { force })
+      if (!claim.ok) {
+        emit({ ok: false, reason: claim.reason, date })
+        return
       }
-    })
+      if (alreadySent()) {
+        abortDelivery(date, claim.token)
+        emit({ ok: false, reason: 'already-sent', date })
+        return
+      }
+    }
+    const receipt = await postReportText(webhook, text)
+    // 投递成功即以凭证定案「已投递」；这一步不依赖 state.json，标记失败也抹不掉事实。
+    if (claim) finalizeDelivery(date, claim.token)
+    const delivered = true
+    if (noMark) return emit({ ok: true, ...receipt, chars: text.length, date, delivered, marked: false })
+    let marked = false
+    let markError
+    try {
+      markSent(date)
+      marked = true
+    } catch (error) {
+      // 标记失败如实报告，但 delivered 让调用方认定已投递，绝不重投。
+      markError = errorMessage(error)
+    }
+    emit({ ok: true, ...receipt, chars: text.length, date, delivered, marked, markError })
   } catch (error) {
-    if (!(error instanceof LockBusyError)) throw error
-    emit({ ok: false, reason: 'busy', date })
-    return
+    if (claim) abortDelivery(date, claim.token)
+    throw error
   }
-  emit(outcome)
 }
 
 await main()
