@@ -17,7 +17,7 @@ A DeepSeek Harness plugin that turns selected Git repositories into a daily repo
 
 - Configure the webhook, prompt, repositories and send time (24-hour clock) in DSH settings.
 - 30 minutes before the send time: a new session generates the draft and asks `ask_user_question` whether to edit it.
-- The settings page also shows an editable draft textarea. Clicking “预览发送内容” asks whether to view today's draft or regenerate when a draft exists, and generates a fresh preview immediately when none exists. “立即发送” stays disabled until a preview exists and sends the previewed text.
+- The settings page shows a single editable “预览草稿” area. Clicking “预览发送内容” displays today's draft or preview directly when one exists, and generates a fresh one only when none exists. Send the exact text with “发送这份日报”, or drop it with “弃用这份草稿”. Delivery is plain text with every line left-aligned.
 - At the send time the saved draft is sent; if none exists, one is generated on the spot.
 - One send per day: `sentDate` plus a file lock prevent duplicate delivery; once the day is sent, scheduling moves to the next business day.
 - A one-off schedule is switched off only after a confirmed delivery; merely triggering a generation session or a failed send keeps it enabled.
@@ -46,8 +46,7 @@ Session prompts now carry the full collect → draft → send flow and no longer
 | --- | --- | --- |
 | `webhook` | empty | Feishu custom bot URL (required). |
 | `prompt` | `./prompt.txt` | The prompt text, or a path to a prompt file (relative to `config.json`). The settings page edits the file content. |
-| `authors` | empty | Your Git author names, multiple aliases allowed; empty falls back to each repository `user.name`. |
-| `repositories` | empty | Local repository paths to collect from; the example ships none, add your own. |
+| `repositories` | empty | Local repository paths to collect from; the example ships none, add your own. Your identity is read automatically from each repository's Git config on every collection; no author list is needed. |
 | `schedule.deadline` | `17:30` | Send time; the draft is always generated 30 minutes earlier. A legacy `time` is read as `deadline` and saved back as `deadline`. |
 | `schedule.timezone` | `Asia/Shanghai` | Business timezone: the report date, the trigger instant and the collection range all follow it, independent of the machine timezone. |
 
@@ -67,7 +66,8 @@ src/prompt.js         shared report prompt sections: collection guide, context a
 src/scheduler.js      two-stage scheduling, rescheduling and disposal
 src/routes.js         settings API and error boundary
 src/collect.js        Git log parsing and multi-repository collection
-src/feishu.js         report cards, webhook delivery and receipt validation
+src/identity.js       Auto-reads the user's Git identity from each repository and picks the signature
+src/feishu.js         plain-text body normalization, webhook delivery and receipt validation
 src/client/           entry, page, components, API, model and styles
 scripts/collect.mjs   collection CLI input/output and private-directory snapshot
 scripts/send.mjs      delivery CLI input, same-day idempotency and file lock
@@ -85,7 +85,7 @@ Generic helpers live in focused `utils/` modules and never depend on report busi
 - `utils/array.js` toggles and deduplicates lists and picks the first candidate passing a check; business defaults stay with callers.
 - `utils/http.js` owns JSON transport, combined cancellation/timeouts and response assertions; endpoint contracts remain in the client API.
 - `utils/react.js` shares action, textarea, dialog visibility, business-date invalidation and focus/interval refresh hooks with injected Host React; pages import it directly, with no re-export layer.
-- Draft and preview components reuse `ReportTextEditor` layout while keeping their distinct actions.
+- The page has one editable preview-draft area: existing content is shown directly, and sending or discarding is decided by the page and serialized through hooks.
 
 Build tests guard the utility dependency direction, browser safety, generated bundle consistency and the single version source in `package.json`.
 
@@ -105,7 +105,7 @@ The automated regression suite uses real React/ReactDOM with StrictMode, React T
 
 `src/status.js` supplies the shared authoritative snapshot for state reads and mutation receipts. Actions are serialized through completion of their follow-up refresh; refresh failures are distinguished from mutation failures to avoid accidental resubmission. The page refreshes on focus and every 15 seconds without overwriting unsaved edits. The server calculates `sentToday` using the configured timezone. HTTP success alone is insufficient: successful responses must be valid JSON objects with endpoint-specific fields, and sending must receive an explicit success code before recording delivery.
 
-The business date has a single source: the configured timezone decides which day a report belongs to, when it fires and which commit range is collected. Drafts and previews carry that date, so content from a previous day is never sent as today's. Schedule defaults and the `time`→`deadline` migration live in `src/schedule.js`; reads fall back on bad fields, writes reject them. Configuration is validated before anything is written, so a rejected save leaves `config.json` and the prompt file untouched. State and configuration are written atomically and state merges run inside a cross-process lock whose file carries an owner token, is renewed as a lease, is taken over in place only when the holder is gone or its lease expired, and fences the previous holder out before it commits; a corrupted state file or a mistyped field fails the read instead of silently resetting the sent marker. The sender only delivers the current business day; backfilling an older date requires `--force`, and a card that was delivered but could not be marked is reported as delivered-but-unmarked so callers do not resend.
+The business date has a single source: the configured timezone decides which day a report belongs to, when it fires and which commit range is collected. Drafts and previews carry that date, so content from a previous day is never sent as today's. Schedule defaults and the `time`→`deadline` migration live in `src/schedule.js`; reads fall back on bad fields, writes reject them. Configuration is validated before anything is written, so a rejected save leaves `config.json` and the prompt file untouched. State and configuration are written atomically and state merges run inside a cross-process lock whose file carries an owner token, is renewed as a lease, is taken over in place only when the holder is gone or its lease expired, and fences the previous holder out before it commits; a corrupted state file or a mistyped field fails the read instead of silently resetting the sent marker. The sender only delivers the current business day; backfilling an older date requires `--force`, and a message that was delivered but could not be marked is reported as delivered-but-unmarked so callers do not resend.
 
 ## Security
 
