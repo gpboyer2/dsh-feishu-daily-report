@@ -5,7 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { parseGitLog, collectRepositories } from '../src/collect.js'
 import { reportCard, postReportCard } from '../src/feishu.js'
-import { initialData, configBody, formatPreview } from '../src/client/model.js'
+import { initialData, configBody, formatPreview, hasReportText } from '../src/client/model.js'
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'fdr-modules-'))
 process.env.CC_DR_CONFIG = path.join(tmp, 'config.json')
@@ -102,6 +102,9 @@ test('client model emits only configuration fields and keeps preview to the repo
   assert.deepEqual(Object.keys(configBody(data)), ['webhook', 'prompt', 'repositories', 'authors', 'schedule'])
   assert.equal(formatPreview({ text: ' 日报正文 ', repositories: [{ name: 'repo', commits: [1, 2] }] }), '日报正文')
   assert.equal(formatPreview({ text: '今天没有提交' }), '今天没有提交')
+  assert.equal(hasReportText(' 日报正文 '), true)
+  assert.equal(hasReportText(' \n '), false)
+  assert.equal(hasReportText(null), false)
   assert.notEqual(initialData().schedule, initialData().schedule)
 })
 

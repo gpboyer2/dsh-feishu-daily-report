@@ -99,11 +99,12 @@ test('registers all seven host routes', () => {
   ])
 })
 
-test('state masks webhook and exposes config', async () => {
+test('state exposes webhook echo and config', async () => {
   const res = await call('state')
   assert.equal(res.status, 200)
   const data = await res.json()
   assert.equal(data.webhookSet, true)
+  assert.equal(data.webhook, `http://127.0.0.1:${port}/hook`, '设置页要回显已保存的 Webhook 原文')
   assert.ok(data.webhookMasked.includes('…') || data.webhookMasked.endsWith('****'), 'webhook 必须掩码')
   assert.equal(data.repositories.length, 0, '示例不带作者本机仓库路径')
   assert.equal(data.defaultRepositories.length, 0, '页面候选来源来自随包示例，只定义一次')

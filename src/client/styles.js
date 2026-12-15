@@ -41,4 +41,8 @@ export const CSS = [
   '.fdr-draft{display:flex;flex-direction:column;gap:8px;border-top:1px solid var(--dsw-alias-border-l1);padding-top:12px;}',
   '.fdr-draft-text{min-height:120px;}',
   '.fdr-preview{font-size:12px;line-height:1.65;white-space:pre-wrap;word-break:break-word;max-height:280px;overflow:auto;border:1px solid var(--dsw-alias-border-l1);border-radius:8px;padding:10px 12px;background:var(--dsw-alias-bg-base);margin:0;color:var(--dsw-alias-label-primary);font-family:inherit;}',
+  '.fdr-modal-backdrop{position:fixed;inset:0;z-index:1000;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.35);}',
+  '.fdr-modal{width:min(420px,calc(100vw - 32px));border-radius:12px;border:1px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-1,#fff);padding:16px;display:flex;flex-direction:column;gap:10px;box-shadow:0 12px 32px rgba(0,0,0,.18);}',
+  '.fdr-modal-title{font-size:14px;font-weight:600;}',
+  '.fdr-modal-text{font-size:12px;line-height:1.6;color:var(--dsw-alias-label-secondary);margin:0;}',
 ].join('\n')

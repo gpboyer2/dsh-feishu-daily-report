@@ -72,7 +72,7 @@ test('保存 → 预览 → 编辑存草稿 → 编辑发送 → 刷新状态 �
   await user.click(button('保存配置'))
   await waitFor(() => assert.match(screen.getByRole('status').textContent, /配置已保存/))
   assert.equal(readHostConfig().prompt, '按项目汇报业务成果')
-  await user.click(button('预览提交'))
+  await user.click(button('预览发送内容'))
   const preview = await screen.findByRole('textbox', { name: '日报预览' }, { timeout: 10000 })
   assert.equal(preview.value, '集成测试生成的日报正文')
   assert.equal(received.length, 0)
@@ -89,7 +89,7 @@ test('保存 → 预览 → 编辑存草稿 → 编辑发送 → 刷新状态 �
   assert.equal(readState().sentDate, today(readHostConfig()))
   assert.match(container.querySelector('.fdr-next').textContent, /今日已发/)
   assert.equal(button('发送这份草稿').disabled, true)
-  assert.equal(button('立即生成并发送').disabled, true)
+  assert.equal(button('立即发送').disabled, true)
   const mark = readState().sentDate
   await user.click(button('测试 Webhook'))
   await waitFor(() => assert.match(screen.getByRole('status').textContent, /测试消息已发出/), { timeout: 10000 })

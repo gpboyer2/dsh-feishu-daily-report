@@ -17,7 +17,7 @@ A DeepSeek Harness plugin that turns selected Git repositories into a daily repo
 
 - Configure the webhook, prompt, repositories and send time (24-hour clock) in DSH settings.
 - 30 minutes before the send time: a new session generates the draft and asks `ask_user_question` whether to edit it.
-- The settings page also shows an editable textarea with the full draft; "预览提交" shows that draft directly and only generates a fresh preview when no draft exists yet.
+- The settings page also shows an editable draft textarea. Clicking “预览发送内容” asks whether to view today's draft or regenerate when a draft exists, and generates a fresh preview immediately when none exists. “立即发送” stays disabled until a preview exists and sends the previewed text.
 - At the send time the saved draft is sent; if none exists, one is generated on the spot.
 - One send per day: `sentDate` plus a file lock prevent duplicate delivery; once the day is sent, scheduling moves to the next business day.
 - A one-off schedule is switched off only after a confirmed delivery; merely triggering a generation session or a failed send keeps it enabled.
@@ -77,14 +77,14 @@ test/                 utilities, modules, client and Host; localhost webhook moc
 
 ### Module boundaries
 
-Generic helpers live in focused `utils/` modules and never depend on report business modules. Browser code imports only browser-safe utilities; Node file/CLI/process helpers stay in the Host and scripts. Stateless UI components receive data and callbacks through props, while hooks share feedback and textarea sizing. The Host entry keeps its existing public exports.
+Generic helpers live in focused `utils/` modules and never depend on report business modules. Browser code imports only browser-safe utilities; Node file/CLI/process helpers stay in the Host and scripts. Stateless UI components receive data and callbacks through props, while hooks share feedback, textarea sizing, dialog visibility, business-date invalidation and focus/interval refresh. The Host entry keeps its existing public exports.
 
 - `utils/error.js` extracts messages and subprocess diagnostics; business prefixes and truncation stay with callers.
 - `utils/object.js` copies allowlisted own fields, preserving null and falsy values; field lists remain in business modules.
 - `utils/time.js` parses clocks, validates timezones and business dates, and converts instants in a given zone; the send-time default and the draft lead stay in `src/schedule.js` and the scheduler.
 - `utils/array.js` toggles and deduplicates lists and picks the first candidate passing a check; business defaults stay with callers.
 - `utils/http.js` owns JSON transport, combined cancellation/timeouts and response assertions; endpoint contracts remain in the client API.
-- `utils/react.js` shares action and textarea hooks with injected Host React; pages import it directly, with no re-export layer.
+- `utils/react.js` shares action, textarea, dialog visibility, business-date invalidation and focus/interval refresh hooks with injected Host React; pages import it directly, with no re-export layer.
 - Draft and preview components reuse `ReportTextEditor` layout while keeping their distinct actions.
 
 Build tests guard the utility dependency direction, browser safety, generated bundle consistency and the single version source in `package.json`.
@@ -109,7 +109,7 @@ The business date has a single source: the configured timezone decides which day
 
 ## Security
 
-The webhook can post to your group. Only `config.example.json` (empty webhook) is committed; `config.json` is ignored, and the browser sees only a masked value. Configuration, state, drafts, previews and collection snapshots live in a private directory with 0600 files and 0700 directories, never in world-readable `/tmp`.
+The webhook can post to your group. Only `config.example.json` (empty webhook) is committed; `config.json` is ignored. The settings page echoes the saved webhook back into its input through the local settings API, with the masked form kept only as a placeholder. Configuration, state, drafts, previews and collection snapshots live in a private directory with 0600 files and 0700 directories, never in world-readable `/tmp`.
 
 ## License
 

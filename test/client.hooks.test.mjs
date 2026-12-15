@@ -2,7 +2,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { React, render, renderHook, screen, waitFor, act, cleanup, userEvent, fixture, deferred, response } from './runtime.mjs'
-import { createUseAction } from '../utils/react.js'
+import { createUseAction, createUseAutoRefresh, createUseDatedValue, createUseDialog } from '../utils/react.js'
 
 window.__ModuleLoader__ = { load() {} }
 await import('../client.js')
@@ -30,6 +30,23 @@ test('保存配置回填两个时间、Webhook 状态，并重新获取权威状
   assert.doesNotMatch(container.querySelector('.fdr-next').textContent, /未安排/)
   assert.equal(f.calls.find((c) => c.path === '/config').body.prompt, '新的日报要求')
   assert.ok(f.calls.filter((c) => c.path === '/state').length >= 3)
+})
+
+test('已保存的 Webhook 原文回显在输入框，未保存编辑不被刷新覆盖，保存后仍回显', async (t) => {
+  const f = fixture(t)
+  const { user } = await page()
+  const field = screen.getByLabelText('机器人 Webhook')
+  assert.equal(field.value, f.state.webhook)
+  assert.equal(field.type, 'text')
+  await user.clear(field)
+  await user.type(field, 'https://example.test/hook/new')
+  const before = f.calls.filter((c) => c.path === '/state').length
+  await act(async () => window.dispatchEvent(new window.Event('focus')))
+  await waitFor(() => assert.equal(f.calls.filter((c) => c.path === '/state').length, before + 1))
+  assert.equal(screen.getByLabelText('机器人 Webhook').value, 'https://example.test/hook/new')
+  await user.click(button('保存配置'))
+  await waitFor(() => assert.match(screen.getByRole('status').textContent, /配置已保存/))
+  assert.equal(screen.getByLabelText('机器人 Webhook').value, 'https://example.test/hook/new')
 })
 
 test('保存成功但刷新失败，保留回执时间并提示不要重复提交', async (t) => {
@@ -68,7 +85,7 @@ test('投递成功但状态未标记时，仍锁定发送按钮并明确提示�
   await user.click(button('发送这份草稿'))
   await waitFor(() => assert.match(screen.getByRole('status').textContent, /今日日报已发送，不会重复投递/))
   assert.equal(button('发送这份草稿').disabled, true, '已投递必须禁用发送，不能再点出第二张卡')
-  assert.equal(button('立即生成并发送').disabled, true)
+  assert.equal(button('立即发送').disabled, true)
   assert.equal(f.calls.filter((c) => c.path === '/draft/send').length, 1, '只投递一次')
 })
 
@@ -79,7 +96,7 @@ test('操作未完成时所有业务按钮与编辑禁用，直到状态刷新�
   const { user } = await page()
   await user.click(button('保存配置'))
   assert.equal(button('测试 Webhook').disabled, true)
-  assert.equal(button('预览提交').disabled, true)
+  assert.equal(button('预览发送内容').disabled, true)
   assert.equal(screen.getByRole('textbox', { name: '日报提示词' }).disabled, true)
   await user.click(button('测试 Webhook'))
   assert.equal(f.calls.some((c) => c.path === '/test'), false)
@@ -140,10 +157,42 @@ test('公共动作 hook 区分动作失败与后续刷新失败，兼容非 Erro
   assert.equal(result.current.busy, '')
 })
 
+test('dated value clears after the business date changes', () => {
+  const useDatedValue = createUseDatedValue(React)
+  const { result, rerender } = renderHook(({ date }) => useDatedValue(date), { initialProps: { date: '2026-12-14' } })
+  act(() => result.current.set('body', '2026-12-14'))
+  assert.equal(result.current.value, 'body')
+  assert.equal(result.current.date, '2026-12-14')
+  rerender({ date: '2026-12-15' })
+  assert.equal(result.current.value, null)
+  assert.equal(result.current.date, null)
+})
+
+test('dialog hook only owns visibility', () => {
+  const useDialog = createUseDialog(React)
+  const { result } = renderHook(() => useDialog())
+  assert.equal(result.current.open, false)
+  act(() => result.current.show())
+  assert.equal(result.current.open, true)
+  act(() => result.current.hide())
+  assert.equal(result.current.open, false)
+})
+
+test('auto refresh fires on focus and aborts in-flight work on unmount', async () => {
+  const useAutoRefresh = createUseAutoRefresh(React)
+  const signals = []
+  const refresh = async ({ signal }) => { signals.push(signal) }
+  const { unmount } = renderHook(() => useAutoRefresh(refresh, { enabled: true, intervalMs: 0 }))
+  await act(async () => { window.dispatchEvent(new window.Event('focus')); await Promise.resolve() })
+  assert.equal(signals.length, 1)
+  unmount()
+  assert.equal(signals[0].aborted, true)
+})
+
 test('预览可编辑，发送编辑后的正文，随后显示今日已发', async (t) => {
   const f = fixture(t)
   const { user, container } = await page()
-  await user.click(button('预览提交'))
+  await user.click(button('预览发送内容'))
   const editor = await screen.findByRole('textbox', { name: '日报预览' })
   assert.equal(editor.value, '今天完成了状态同步修复。')
   await user.clear(editor); await user.type(editor, '我改过的日报正文')
@@ -156,7 +205,7 @@ test('预览可编辑，发送编辑后的正文，随后显示今日已发', as
 test('预览存为草稿后刷新 draftReady 与正文，草稿发送后刷新 sentDate', async (t) => {
   const f = fixture(t)
   const { user, container } = await page()
-  await user.click(button('预览提交'))
+  await user.click(button('预览发送内容'))
   await screen.findByRole('textbox', { name: '日报预览' })
   await user.click(button('存为待确认草稿'))
   const draft = await screen.findByRole('textbox', { name: '待确认草稿' })
@@ -168,14 +217,39 @@ test('预览存为草稿后刷新 draftReady 与正文，草稿发送后刷新 s
   assert.equal(f.calls.find((c) => c.path === '/draft/send').body.text, '最终草稿')
 })
 
-test('当天已有草稿时复用，不重新生成；本地编辑优先于旧文件', async (t) => {
+test('当天已有草稿时点预览发送内容先弹窗，选看草稿显示本地草稿，不重新生成', async (t) => {
   const f = fixture(t); f.setDraft('当天定时草稿')
   const { user } = await page()
   const editor = await screen.findByRole('textbox', { name: '待确认草稿' })
   await user.clear(editor); await user.type(editor, '本地修改')
-  await user.click(button('预览提交'))
+  await user.click(button('预览发送内容'))
+  const dialog = await screen.findByRole('dialog', { name: '今天已有草稿' })
+  assert.match(dialog.textContent, /看草稿/)
+  await user.click(button('看草稿'))
   assert.equal((await screen.findByRole('textbox', { name: '日报预览' })).value, '本地修改')
   assert.equal(f.calls.some((c) => c.path === '/preview'), false)
+  assert.equal(screen.queryByRole('dialog'), null)
+})
+
+test('当天已有草稿时选重新生成新的，会忽略草稿现场生成新预览', async (t) => {
+  const f = fixture(t); f.setDraft('当天定时草稿')
+  const { user } = await page()
+  await screen.findByRole('textbox', { name: '待确认草稿' })
+  await user.click(button('预览发送内容'))
+  await screen.findByRole('dialog', { name: '今天已有草稿' })
+  await user.click(button('重新生成新的'))
+  const preview = await screen.findByRole('textbox', { name: '日报预览' })
+  assert.equal(preview.value, '今天完成了状态同步修复。')
+  assert.ok(f.calls.some((c) => c.path === '/preview' && c.method === 'POST'))
+})
+
+test('当天没有草稿时点预览发送内容直接生成最新预览', async (t) => {
+  const f = fixture(t)
+  const { user } = await page()
+  await user.click(button('预览发送内容'))
+  assert.equal((await screen.findByRole('textbox', { name: '日报预览' })).value, '今天完成了状态同步修复。')
+  assert.equal(screen.queryByRole('dialog'), null)
+  assert.ok(f.calls.some((c) => c.path === '/preview' && c.method === 'POST'))
 })
 
 test('空白草稿和空白预览不可发送，避免误用服务端旧内容', async (t) => {
@@ -183,9 +257,11 @@ test('空白草稿和空白预览不可发送，避免误用服务端旧内容',
   const { user } = await page()
   await user.clear(await screen.findByRole('textbox', { name: '待确认草稿' }))
   assert.equal(button('发送这份草稿').disabled, true)
-  await user.click(button('预览提交'))
+  await user.click(button('预览发送内容'))
+  await user.click(button('看草稿'))
   await user.clear(await screen.findByRole('textbox', { name: '日报预览' }))
   assert.equal(button('发送这份预览').disabled, true)
+  assert.equal(button('立即发送').disabled, true)
   assert.equal(button('存为待确认草稿').disabled, true)
 })
 
@@ -197,8 +273,9 @@ test('后台刷新保持本地未保存配置与草稿，历史发送日期不�
   const draft = await screen.findByRole('textbox', { name: '待确认草稿' })
   await user.clear(draft); await user.type(draft, '未保存草稿')
   f.setDraft('后台新版本'); f.state.prompt = '服务端旧配置'
-  await user.click(button('重新读取状态'))
-  await waitFor(() => assert.match(screen.getByRole('status').textContent, /状态已重新读取/))
+  const before = f.calls.filter((c) => c.path === '/state').length
+  await act(async () => window.dispatchEvent(new window.Event('focus')))
+  await waitFor(() => assert.equal(f.calls.filter((c) => c.path === '/state').length, before + 1))
   assert.equal(prompt.value, '未保存提示词')
   assert.equal(draft.value, '未保存草稿')
   assert.doesNotMatch(container.querySelector('.fdr-next').textContent, /今日已发/)
@@ -211,7 +288,7 @@ test('跨日后本地草稿编辑作废并提示，不会把昨天的内容发�
   await user.clear(draft); await user.type(draft, '昨天改的正文')
   f.state.date = '2026-12-15'
   f.setDraft('今天的新草稿')
-  await user.click(button('重新读取状态'))
+  await act(async () => window.dispatchEvent(new window.Event('focus')))
   await waitFor(() => assert.match(screen.getByRole('status').textContent, /草稿编辑已作废/))
   assert.equal((await screen.findByRole('textbox', { name: '待确认草稿' })).value, '今天的新草稿')
 })
@@ -277,14 +354,19 @@ test('提示词在真实 DOM ref 与 effect 中自动撑高，定时为 24 小�
   assert.equal(toggle.getAttribute('aria-checked'), 'false')
 })
 
-test('测试 Webhook 与立即生成按钮保留反馈，后台触发后重新获取状态', async (t) => {
+test('测试 Webhook 与立即发送保留反馈，必须先预览才能发送当前预览内容', async (t) => {
   const f = fixture(t)
   const { user } = await page()
+  assert.equal(button('立即发送').disabled, true)
   await user.click(button('测试 Webhook'))
   await waitFor(() => assert.match(screen.getByRole('status').textContent, /测试消息已发出/))
-  await user.click(button('立即生成并发送'))
-  await waitFor(() => assert.match(screen.getByRole('status').textContent, /已在后台新会话/))
-  assert.ok(f.calls.some((c) => c.path === '/now'))
+  await user.click(button('预览发送内容'))
+  await screen.findByRole('textbox', { name: '日报预览' })
+  assert.equal(button('立即发送').disabled, false)
+  await user.click(button('立即发送'))
+  await waitFor(() => assert.match(screen.getByRole('status').textContent, /预览已发送/))
+  assert.equal(f.calls.some((c) => c.path === '/now'), false)
+  assert.equal(f.calls.find((c) => c.path === '/draft/send').body.text, '今天完成了状态同步修复。')
 })
 
 test('发送 busy 不显示已发送；already-sent 明确提示已发而不是本次发送成功', async (t) => {
@@ -329,7 +411,7 @@ test('跨日后重读草稿失败，旧正文不会带着今天的日期发出�
   await user.clear(draft); await user.type(draft, '昨天改的正文')
   f.state.date = '2026-12-15'
   f.handlers.set('GET /draft', () => response({ error: '读取失败' }, 500))
-  await user.click(button('重新读取状态'))
+  await act(async () => window.dispatchEvent(new window.Event('focus')))
   await waitFor(() => assert.match(screen.getByRole('status').textContent, /失败/))
   assert.equal(screen.getByRole('textbox', { name: '待确认草稿' }).value, '', '重读失败不能留着昨天的正文')
   assert.equal(button('发送这份草稿').disabled, true)
@@ -373,6 +455,6 @@ test('异常初始状态不渲染崩溃或开放写入，允许重试恢复', as
   await waitFor(() => assert.match(screen.getByRole('status').textContent, /读取配置失败.*格式错误/))
   assert.equal(button('保存配置').disabled, true)
   f.handlers.delete('GET /state')
-  await user.click(button('重新读取状态'))
+  await act(async () => window.dispatchEvent(new window.Event('focus')))
   await waitFor(() => assert.equal(button('保存配置').disabled, false))
 })

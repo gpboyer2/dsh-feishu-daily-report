@@ -30,6 +30,7 @@ export function validateRuntime(result) {
   for (const key of ['webhookMasked', 'sentDate', 'lastResult']) {
     if (Object.hasOwn(result, key)) assertField(typeof result[key] === 'string' || (key !== 'webhookMasked' && result[key] === null), key)
   }
+  if (Object.hasOwn(result, 'webhook')) assertField(typeof result.webhook === 'string', 'webhook')
   // 日期未知（老服务端或回执未带）不算格式错误：页面照常可用，只禁用草稿与预览的写入动作。
   if (Object.hasOwn(result, 'date')) assertField(result.date === null || isBusinessDate(result.date), 'date')
   if (Object.hasOwn(result, 'defaultRepositories')) {
@@ -63,9 +64,9 @@ export function stateData(result) {
     try { validateTimezone(schedule.timezone) } catch { assertField(false, 'schedule.timezone') }
   }
   const defaults = initialData()
-  // 白名单：永不把误返回的真实 webhook 注入浏览器表单。
   return {
     ...defaults, ...runtimePatch(result), prompt: result.prompt,
+    webhook: result.webhook ?? '',
     repositories: result.repositories, authors: result.authors,
     schedule: normalizeSchedule(schedule),
   }
@@ -79,4 +80,9 @@ export function configBody(data) {
 /** 预览只放日报正文：提交条数是给开发者看的，不进汇报内容。 */
 export function formatPreview(result) {
   return (result.text || '').trim()
+}
+
+/** 发送按钮的正文门槛：去掉首尾空白后必须有内容，空白不能冒充已生成。 */
+export function hasReportText(text) {
+  return typeof text === 'string' && text.trim().length > 0
 }

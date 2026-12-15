@@ -1,38 +1,31 @@
 import { toggleItem } from '../../utils/array.js'
 import { api } from './api.js'
-import { configBody, formatPreview } from './model.js'
-import { createUseAction, createUseAutoSizeTextarea } from '../../utils/react.js'
+import { configBody, formatPreview, hasReportText } from './model.js'
+import { createUseAction, createUseAutoSizeTextarea, createUseDatedValue, createUseDialog } from '../../utils/react.js'
 import { createUseReportState } from './state.js'
 import { createFields } from './components.js'
 
 export function createComponents(React, options = {}) {
   const h = React.createElement
   const pickDirectory = typeof options.pickDirectory === 'function' ? options.pickDirectory : null
-  const { Field, Button, RepositoryFields, ScheduleFields, DraftEditor, PreviewPanel } = createFields(React)
+  const { Field, Button, RepositoryFields, ScheduleFields, DraftEditor, PreviewPanel, DraftChoiceDialog } = createFields(React)
   const useAction = createUseAction(React)
   const useAutoSizeTextarea = createUseAutoSizeTextarea(React)
+  const useDatedValue = createUseDatedValue(React)
+  const useDialog = createUseDialog(React)
   const useReportState = createUseReportState(React)
 
   function Page() {
-    const [preview, setPreview] = React.useState(null)
-    const [previewDate, setPreviewDate] = React.useState(null)
-    const [deliveredToday, setDeliveredToday] = React.useState(null)
     const { busy, status, setStatus, run } = useAction()
     const { data, patch, draftText, draftDate, editDraft, loaded, error, notice, refresh, applyRuntime, saved } = useReportState(busy)
+    const preview = useDatedValue(data.date)
+    const draftChoice = useDialog()
+    const delivered = useDatedValue(data.date)
     const promptRef = useAutoSizeTextarea(data.prompt)
     const blocked = Boolean(busy) || !loaded
 
-    // 业务日期变了：预览文本属于上一天，直接作废；本地「已投递」标记也随新一天清空。
-    React.useEffect(() => {
-      if (previewDate && data.date && previewDate !== data.date) {
-        setPreview(null)
-        setPreviewDate(null)
-      }
-      if (deliveredToday && data.date && deliveredToday !== data.date) setDeliveredToday(null)
-    }, [data.date, previewDate, deliveredToday])
-
     // 投递成功即本地锁定发送按钮：即使服务端标记 sentDate 失败，回执的 delivered 也禁止再点出第二张卡。
-    const sent = Boolean(data.sentToday) || (Boolean(deliveredToday) && deliveredToday === data.date)
+    const sent = Boolean(data.sentToday) || (Boolean(delivered.value) && delivered.date === data.date)
 
     function mutate(key, path, body, message, { draft = false, config = false } = {}) {
       // 失败后也刷新一次：跨日被拒时页面立刻拿到新日期与作废后的草稿。
@@ -45,7 +38,7 @@ export function createComponents(React, options = {}) {
         }
       }, message, '正在处理…', async (result) => {
         applyRuntime(result)
-        if (result?.result?.delivered && data.date) setDeliveredToday(data.date)
+        if (result?.result?.delivered && data.date) delivered.set(true, data.date)
         if (config) saved()
         await refresh({ draft })
       })
@@ -75,18 +68,30 @@ export function createComponents(React, options = {}) {
       })
     }
 
-    function previewReport() {
-      // 已有草稿优先使用本地编辑；没有则读取当天草稿，不重复生成。
-      return run('preview', async () => {
-        if (draftText.trim()) return { text: draftText, fromDraft: true, date: draftDate }
+    function showPreview(result) {
+      preview.set(formatPreview(result), result.date ?? null)
+    }
+
+    function generatePreview() {
+      return run('preview', () => api('/preview', { method: 'POST', body: {} }),
+        '预览已生成（未发送），可以直接改', '正在收集提交并生成日报文案，约 20–60 秒…', showPreview)
+    }
+
+    function loadDraftPreview() {
+      return run('preview-draft', async () => {
+        if (hasReportText(draftText)) return { text: draftText, date: draftDate }
         const draft = await api('/draft')
-        if (draft.ready) return { text: draft.text, fromDraft: true, date: draft.date }
-        return api('/preview', { method: 'POST', body: {} })
-      }, (result) => result.fromDraft ? '已显示当天生成的草稿（未发送），可以直接改' : '预览已生成（未发送），可以直接改',
-      '正在收集提交并生成日报文案，约 20–60 秒…', (result) => {
-        setPreview(formatPreview(result))
-        setPreviewDate(result.date ?? null)
-      })
+        if (!draft.ready) throw new Error('今天还没有草稿')
+        return { text: draft.text, date: draft.date }
+      }, '已显示当天草稿（未发送），可以直接改', '正在读取当天草稿…', showPreview)
+    }
+
+    function previewContent() {
+      if (data.draftReady) {
+        draftChoice.show()
+        return null
+      }
+      return generatePreview()
     }
 
     // 投递回执明确告知已发送；sent 本地锁定按钮，用户不会再点出第二张卡。
@@ -97,11 +102,11 @@ export function createComponents(React, options = {}) {
       return label
     }
     function sendPreview() {
-      return mutate('preview-send', '/draft/send', { text: preview, date: previewDate }, sendMessage('预览已发送'))
+      return mutate('preview-send', '/draft/send', { text: preview.value, date: preview.date }, sendMessage('预览已发送'))
     }
 
     function savePreviewAsDraft() {
-      return mutate('preview-save', '/draft', { text: preview, date: previewDate }, '已存为待确认草稿', { draft: true })
+      return mutate('preview-save', '/draft', { text: preview.value, date: preview.date }, '已存为待确认草稿', { draft: true })
     }
 
     const connected = data.webhookSet
@@ -116,7 +121,7 @@ export function createComponents(React, options = {}) {
       h('div', { className: 'fdr-card' },
         h(Field, { label: '机器人 Webhook', hint: '机器人配在哪就发到哪，无需选群' },
           h('input', {
-            className: 'fdr-input', type: 'password', placeholder: data.webhookMasked || 'https://open.feishu.cn/open-apis/bot/v2/hook/…',
+            className: 'fdr-input', type: 'text', placeholder: data.webhookMasked || 'https://open.feishu.cn/open-apis/bot/v2/hook/…',
             value: data.webhook, disabled: blocked, 'aria-label': '机器人 Webhook', onChange: (event) => patch({ webhook: event.target.value }),
           })
         ),
@@ -137,9 +142,8 @@ export function createComponents(React, options = {}) {
         h('div', { className: 'fdr-actions' },
           h(Button, { primary: true, disabled: blocked, onClick: save }, '保存配置'),
           h(Button, { disabled: blocked || !connected, onClick: () => run('test', () => api('/test', { method: 'POST', body: {} }), '测试消息已发出') }, '测试 Webhook'),
-          h(Button, { disabled: blocked, onClick: previewReport }, '预览提交'),
-          h(Button, { primary: true, disabled: blocked || !connected || sent, onClick: () => mutate('now', '/now', {}, '已在后台新会话中生成并发送') }, '立即生成并发送'),
-          h(Button, { disabled: Boolean(busy), onClick: () => run('state-load', () => refresh(), '状态已重新读取', '正在读取状态…') }, '重新读取状态')
+          h(Button, { disabled: blocked, onClick: previewContent }, '预览发送内容'),
+          h(Button, { primary: true, disabled: blocked || !connected || sent || !preview.date || !hasReportText(preview.value), onClick: sendPreview }, '立即发送')
         ),
         (data.draftReady || draftText) ? h(DraftEditor, {
           text: draftText, disabled: blocked, sent, ready: Boolean(draftDate), onChange: editDraft, onReload: reloadDraft,
@@ -149,8 +153,14 @@ export function createComponents(React, options = {}) {
           className: 'fdr-hint', role: 'status',
           style: { color: error || /失败|作废/.test(status + notice) ? '#d92d20' : 'var(--dsw-alias-state-success-primary,#17803d)' },
         }, error || [status, notice].filter(Boolean).join('；') || '正在读取配置…') : null,
-        preview !== null ? h(PreviewPanel, {
-          text: preview, onChange: setPreview, onSend: sendPreview, onSave: savePreviewAsDraft, disabled: blocked, sent, ready: Boolean(previewDate),
+        preview.value !== null ? h(PreviewPanel, {
+          text: preview.value, onChange: (text) => preview.set(text, preview.date), onSend: sendPreview, onSave: savePreviewAsDraft,
+          disabled: blocked, sent, ready: Boolean(preview.date),
+        }) : null,
+        draftChoice.open ? h(DraftChoiceDialog, {
+          onViewDraft: () => { draftChoice.hide(); loadDraftPreview() },
+          onRegenerate: () => { draftChoice.hide(); generatePreview() },
+          onCancel: draftChoice.hide,
         }) : null
       )
     )

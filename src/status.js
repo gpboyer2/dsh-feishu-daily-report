@@ -16,6 +16,7 @@ export function readPublicState() {
   const upcoming = (value) => (typeof value === 'number' && value > now ? value : null)
   return {
     date,
+    webhook: config.webhook || '',
     webhookMasked: maskWebhook(config.webhook), webhookSet: Boolean(config.webhook),
     prompt: resolvePrompt(config), repositories: config.repositories || [], authors: config.authors || [],
     defaultRepositories: exampleRepositories(),

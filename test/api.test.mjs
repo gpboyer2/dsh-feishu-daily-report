@@ -12,7 +12,7 @@ test('状态 API 验证数组、嵌套 schedule 和运行字段，不把不完�
   for (const patch of [
     { repositories: null }, { repositories: [{}] }, { authors: 'name' }, { prompt: null },
     { schedule: null }, { schedule: [] }, { schedule: {} }, { schedule: { enabled: 'true', mode: 'daily' } },
-    { webhookSet: 1 }, { draftReady: 'true' }, { sentToday: 'false' }, { nextRunAt: 'tomorrow' }, { deadlineAt: {} },
+    { webhookSet: 1 }, { webhook: 1 }, { draftReady: 'true' }, { sentToday: 'false' }, { nextRunAt: 'tomorrow' }, { deadlineAt: {} },
     { date: '2026-13-45' }, { date: 20261214 },
     { schedule: { enabled: true, mode: 'daily', deadline: '24:00' } },
     { schedule: { enabled: true, mode: 'daily', timezone: 'Invalid/Zone' } },
@@ -25,9 +25,9 @@ test('状态 API 验证数组、嵌套 schedule 和运行字段，不把不完�
   // 日期未知（老服务端或回执未带）不算格式错误：页面照常可用，只禁用草稿与预览的写入动作。
   stub.mock.mockImplementation(async () => new Response(JSON.stringify({ ...state(), date: null })))
   assert.equal((await api('/state')).date, null)
-  stub.mock.mockImplementation(async () => new Response(JSON.stringify({ ...state(), webhook: 'secret-should-never-reach-form' })))
+  stub.mock.mockImplementation(async () => new Response(JSON.stringify({ ...state(), webhook: 'https://example.test/hook/abcdef' })))
   const normalized = await api('/state')
-  assert.equal(normalized.webhook, '')
+  assert.equal(normalized.webhook, 'https://example.test/hook/abcdef')
   assert.equal(normalized.deadlineAt, null)
   assert.equal(normalized.date, '2026-12-14')
   assert.equal(normalized.schedule.timezone, 'Asia/Shanghai')

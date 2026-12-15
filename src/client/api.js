@@ -8,7 +8,7 @@ const API = '/api/feishu-daily-report'
 /** 在边界拒绝伪成功；组件不负责猜测接口返回的形状。 */
 export async function api(path, options = {}) {
   const result = await fetchJson(API + path, { ...options, timeoutMs: path === '/preview' ? 180000 : 30000 }).catch((error) => {
-    if (error?.name === 'TimeoutError') throw new Error('请求超时，服务器可能已完成操作；请重新读取状态确认，不要重复提交')
+    if (error?.name === 'TimeoutError') throw new Error('请求超时，服务器可能已完成操作；请刷新页面确认，不要重复提交')
     throw error
   })
   if (path === '/state') return stateData(result)

@@ -1,9 +1,11 @@
 import { errorMessage } from '../../utils/error.js'
+import { createUseAutoRefresh } from '../../utils/react.js'
 import { api } from './api.js'
 import { initialData, runtimePatch } from './model.js'
 
 /** 页面业务状态：初始化、权威状态刷新和本地编辑分开管理。 */
 export function createUseReportState(React) {
+  const useAutoRefresh = createUseAutoRefresh(React)
   return function useReportState(busy) {
     const [data, setData] = React.useState(initialData)
     const [draftText, setDraftText] = React.useState('')
@@ -36,7 +38,7 @@ export function createUseReportState(React) {
       if (!result || !current()) return
       const hydrate = !initialized.current || !configDirty.current
       initialized.current = true
-      setData((prev) => hydrate ? { ...result, webhook: prev.webhook } : { ...prev, ...runtimePatch(result) })
+      setData((prev) => hydrate ? result : { ...prev, ...runtimePatch(result) })
       setLoaded(true)
       setError('')
       // 业务日期变了：本地编辑属于上一天，立刻作废；重读成功前正文为空，发送按钮不可用。
@@ -79,20 +81,13 @@ export function createUseReportState(React) {
     }, [refresh])
 
     // 后台会话与定时器不走页面动作；定期/回到页面时刷新，但绝不覆盖本地草稿编辑。
-    React.useEffect(() => {
-      if (!loaded || busy) return
-      const controller = new AbortController()
-      const update = () => refresh({ signal: controller.signal }).catch((failure) => {
-        if (mounted.current && !controller.signal.aborted) setError('状态刷新失败：' + errorMessage(failure))
-      })
-      const timer = setInterval(update, 15000)
-      if (typeof window !== 'undefined') window.addEventListener('focus', update)
-      return () => {
-        clearInterval(timer)
-        controller.abort()
-        if (typeof window !== 'undefined') window.removeEventListener('focus', update)
-      }
-    }, [loaded, busy, refresh])
+    useAutoRefresh(refresh, {
+      enabled: !busy,
+      intervalMs: loaded ? 15000 : 0,
+      onError: (failure) => {
+        if (mounted.current) setError('状态刷新失败：' + errorMessage(failure))
+      },
+    })
 
     function patch(next) {
       configDirty.current = true
@@ -112,7 +107,6 @@ export function createUseReportState(React) {
     function saved() {
       if (!mounted.current) return
       configDirty.current = false
-      setData((prev) => ({ ...prev, webhook: '' }))
     }
     return { data, patch, draftText, draftDate, editDraft, loaded, error, notice, refresh, applyRuntime, saved }
   }

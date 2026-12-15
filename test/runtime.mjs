@@ -24,6 +24,7 @@ export function response(data, status = 200) {
 export function fixture(t) {
   const state = {
     date: '2026-12-14',
+    webhook: 'https://example.test/hook/4f42fc70-a847-437c-a122-0565c41d359b',
     webhookSet: true, webhookMasked: 'masked', prompt: '按项目分组写日报',
     repositories: ['/test/repo'], authors: ['tester'],
     schedule: { enabled: true, mode: 'daily', deadline: '17:00', timezone: 'Asia/Shanghai' },
@@ -44,7 +45,6 @@ export function fixture(t) {
       Object.assign(state, body, { webhookMasked: 'masked-after-save', webhookSet: true })
       state.nextRunAt = 1797237000000
       state.deadlineAt = 1797238800000
-      delete state.webhook
       return response({ ok: true, ...state })
     }
     if (path === '/draft' && method === 'GET') return response({ ok: true, date: state.date, text: draft, ready: Boolean(draft.trim()) })
