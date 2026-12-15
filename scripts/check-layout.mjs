@@ -41,9 +41,9 @@ const IMAGE_ALLOWED_DIRS = [
 
 const IMAGE_EXTS = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.svg', '.avif', '.bmp', '.ico']);
 
-/** docs/ 入库范围：只有给 AI 的规则进库，其余文档留本机 */
+/** docs/ 入库范围：规则文档与测试用例文档 */
 const DOCS_SCOPE = 'docs/';
-const DOCS_ALLOWED_DIRS = ['docs/agents/'];
+const DOCS_ALLOWED_DIRS = ['docs/agents/', 'docs/verify/'];
 
 /** 带分隔符与裸词两种「第二版」命名；裸词不放 draft：本项目的 draft 是日报草稿业务模块（src/draft.js），不是草稿版文件 */
 const VERSION_SUFFIX = /([-_.](v\d+|new|old|final|copy|bak|backup|orig|tmp|temp|draft|副本|备份|最终版?|新版|旧版))(\.[a-z0-9]+)?$/i;
@@ -93,6 +93,9 @@ const NEW_FILE_EXTS = new Set(['.js', '.mjs', '.cjs', '.ts', '.tsx', '.jsx', '.v
 const ALLOW_NEW_RULE_DOC = process.env.FDR_ALLOW_NEW_RULE_DOC === '1';
 /** 规则文档目录。 */
 const RULE_DOC_DIR = 'docs/agents/';
+/** 测试用例文档目录与扩展名。 */
+const TESTCASE_DOC_DIR = 'docs/verify/';
+const TESTCASE_DOC_EXTS = new Set(['.md', '.csv']);
 
 /**
  * 规则文档新增的显式放行开关，默认拒绝；FDR_ALLOW_NEW_RULE_DOC=1 时允许 docs/agents 下新增 .md。
@@ -100,6 +103,7 @@ const RULE_DOC_DIR = 'docs/agents/';
  */
 export function isBusinessAddition(file, { allowRuleDoc = ALLOW_NEW_RULE_DOC } = {}) {
   if (NEW_FILE_DIRS.some((dir) => file.startsWith(dir)) && NEW_FILE_EXTS.has(path.extname(file).toLowerCase())) return true;
+  if (file.startsWith(TESTCASE_DOC_DIR) && TESTCASE_DOC_EXTS.has(path.extname(file).toLowerCase())) return true;
   return allowRuleDoc && file.startsWith(RULE_DOC_DIR) && path.extname(file).toLowerCase() === '.md';
 }
 
