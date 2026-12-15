@@ -96,6 +96,7 @@ src/status.js         所有页面接口共用的权威状态快照
 src/draft.js          草稿路径、读取、写入、就绪判断
 src/report.js         会话触发、草稿发送、连接测试、提交取数
 src/preview.js        正文预览：独立文件、等待写稳、不覆盖草稿
+src/prompt.js         日报提示词公共段：取数说明、预览/草稿共用上下文与发送命令
 src/scheduler.js      两阶段定时器：询问、兜底、重排与释放
 src/routes.js         设置页 API 及统一错误边界
 src/collect.js        Git 提交解析与跨仓库取数

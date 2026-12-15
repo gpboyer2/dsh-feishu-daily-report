@@ -4,7 +4,7 @@ import { readPublicState } from './status.js'
 import { readHostConfig as readConfig, applyConfig } from './config.js'
 import { patchState, markSent } from './state.js'
 import { today, readDraft, writeDraft } from './draft.js'
-import { invokeDirect, sendDraft, sendTestCard, previewCollect } from './report.js'
+import { invokeDirect, sendDraft, sendTestCard } from './report.js'
 import { invokePreview, waitForPreview } from './preview.js'
 import { log } from './log.js'
 
@@ -44,10 +44,9 @@ export function createRoutes(ctx, scheduleAll) {
         try {
           const config = readConfig()
           const date = today(config)
-          const stats = await previewCollect()
-          await invokePreview(ctx, config, date, stats)
+          await invokePreview(ctx, config, date)
           const text = await waitForPreview(date)
-          return json({ ok: true, date, text, repositories: stats.repositories || [] })
+          return json({ ok: true, date, text })
         } finally {
           previewRunning = false
         }

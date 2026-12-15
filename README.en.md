@@ -63,6 +63,7 @@ src/state.js          shared Host/sender state and sent-date marking (mutex live
 src/draft.js          draft storage and readiness
 src/report.js         sessions, draft delivery, connection tests and collection
 src/preview.js        isolated report preview and stable-file waiting
+src/prompt.js         shared report prompt sections: collection guide, context and send command
 src/scheduler.js      two-stage scheduling, rescheduling and disposal
 src/routes.js         settings API and error boundary
 src/collect.js        Git log parsing and multi-repository collection

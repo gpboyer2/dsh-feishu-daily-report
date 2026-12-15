@@ -4,9 +4,10 @@ import { randomUUID } from 'node:crypto'
 import { errorMessage } from '../utils/error.js'
 import { runJsonScript } from '../utils/process.js'
 import { PRIVATE_DIR_MODE, PRIVATE_FILE_MODE } from '../utils/file.js'
-import { readHostConfig, displayName, resolvePrompt } from './config.js'
+import { readHostConfig } from './config.js'
 import { draftPath, draftReady, NoDraftError } from './draft.js'
-import { HOME, CONFIG_PATH, COLLECT, SEND, PLUGIN_STATE_DIR } from './paths.js'
+import { HOME, SEND, PLUGIN_STATE_DIR } from './paths.js'
+import { collectGuide, reportContext, sendCommand } from './prompt.js'
 
 export function newSession(ctx, title, promptText) {
   const controller = ctx.get('sessionController')
@@ -43,16 +44,9 @@ export function newSession(ctx, title, promptText) {
   })()
 }
 
-/** 会话提示词的公共段：流程自包含，不依赖任何技能；提示词正文只来自配置。 */
+/** 会话提示词的公共段：提示词正文只来自配置。 */
 function sessionHeader(config, date, draft) {
-  return [
-    '按下面的步骤直接执行，不要调用任何技能。',
-    `配置文件：${CONFIG_PATH}`,
-    `日期：${date}；署名：${displayName(config)}；草稿文件：${draft}`,
-    `日报提示词（格式、文风、条数一律以它为准）：\n${resolvePrompt(config) || '（未配置提示词）'}`,
-    `取数命令：node ${COLLECT} --date ${date}（只统计配置里各仓库当天的本人提交）。`,
-    `发送命令：node ${SEND} --text-file ${draft} --date ${date}（脚本保证同一天只发一次）。`,
-  ]
+  return [collectGuide(date), '', reportContext(config, date, `；草稿文件：${draft}`)]
 }
 
 /** 阶段①：生成草稿 → 弹窗问用户要不要改 → 按回答发送。 */
@@ -60,10 +54,10 @@ export function invokeReview(ctx, config, date) {
   const draft = draftPath(date)
   const prompt = [
     ...sessionHeader(config, date, draft),
-    '1. 只生成草稿，不要发送：先运行取数命令，再按上面的日报提示词把提交组织成日报正文，写入草稿文件。若没有任何提交，不要发空日报，直接告诉用户。',
+    '1. 只生成草稿，不要发送：用 collect 收集配置中仓库当日提交（只统计本人的提交），按上面的日报提示词把提交组织成日报正文，写入草稿文件。若没有任何提交，不要发空日报，直接告诉用户。',
     '2. 用 ask_user_question 弹卡片问用户：「今日日报已就绪，要修改后再发吗？」选项写「直接发送」「我要修改」，并允许用户输入自己的答案。',
     '3. 用户选「直接发送」：草稿就是最终稿。用户选「我要修改」或直接在输入框写了内容：按用户写的改写草稿；用户文本本身就是完整日报时直接采用。把最终稿覆盖写入草稿文件。',
-    '4. 运行发送命令。若返回 already-sent，说明兜底已发，不要再发。',
+    `4. 发送：\`${sendCommand(date, draft)}\`。若返回 already-sent，说明兜底已发，不要再发。`,
     '5. 只回报发送结果与提交数量，不要回显完整 Webhook。',
   ].join('\n')
   return newSession(ctx, `飞书日报待确认 · ${date}`, prompt)
@@ -74,9 +68,9 @@ export function invokeDirect(ctx, config, date, note) {
   const draft = draftPath(date)
   const prompt = [
     ...sessionHeader(config, date, draft),
-    '1. 运行取数命令，按上面的日报提示词把提交组织成日报正文，写入草稿文件。',
-    '2. 若没有任何提交，不要发送空日报。',
-    '3. 运行发送命令。若返回 already-sent，说明已经发过，不要重发。',
+    '1. 用 collect 收集配置中仓库当日提交（只统计本人的提交），按上面的日报提示词把提交组织成日报正文，写入草稿文件。',
+    '2. 若没有任何提交，不要发送空日报，直接告诉用户。',
+    `3. 发送：\`${sendCommand(date, draft)}\`。若返回 already-sent，说明已经发过，不要重发。`,
     note || '',
   ].filter(Boolean).join('\n')
   return newSession(ctx, `飞书日报 · ${date}`, prompt)
@@ -100,8 +94,4 @@ export async function sendTestCard() {
   } finally {
     try { fs.unlinkSync(file) } catch { /* ignore */ }
   }
-}
-
-export function previewCollect() {
-  return runJsonScript(COLLECT, [], { timeout: 60000 })
 }

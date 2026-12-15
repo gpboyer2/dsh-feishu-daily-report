@@ -15,6 +15,7 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'fdr-plugin-'))
 const configPath = path.join(tmp, 'config.json')
 const stateDir = path.join(tmp, 'state')
 const received = []
+const sessionPrompts = []
 
 const server = http.createServer((req, res) => {
   let body = ''
@@ -43,7 +44,8 @@ const providers = []
 const sessionController = {
   create: async () => ({ sessionId: 'preview-session' }),
   rename: async () => {},
-  prompt: async () => {
+  prompt: async (spec) => {
+    sessionPrompts.push(spec.content[0].text)
     const date = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Shanghai' })
     fs.mkdirSync(stateDir, { recursive: true })
     fs.writeFileSync(path.join(stateDir, `preview-${date}.md`), '今日完成：把预览接口改成返回日报正文。', 'utf8')
@@ -133,9 +135,17 @@ test('preview returns the report body without sending', async () => {
   const res = await call('preview', 'POST', {})
   assert.equal(res.status, 200)
   const data = await res.json()
-  assert.equal(data.repositories.length, 0)
   assert.match(data.text, /把预览接口改成返回日报正文/)
   assert.equal(received.length, 0, 'preview must not POST to webhook')
+  const prompt = sessionPrompts[sessionPrompts.length - 1]
+  assert.match(prompt, /^最终目的：生成符合团队规范/, '预览提示词应以完整提示词开头')
+  assert.doesNotMatch(prompt, /技能/, '提示词里不应出现技能字样')
+  assert.match(prompt, /只取每个仓库 `git config user\.name` 对应的提交/, '取数说明应写清只统计本人提交')
+  assert.match(prompt, /严禁混入他人提交/)
+  assert.match(prompt, /该仓库未取到提交/, '取数说明应写清仓库出错时的口径')
+  assert.match(prompt, /不要发送空日报/, '取数说明应写清空提交时的口径')
+  assert.match(prompt, /collect\.mjs --date \d{4}-\d{2}-\d{2}/, '取数命令应带实际插件路径与业务日期')
+  assert.doesNotMatch(prompt, /插件已经取好的当日提交/, '预览不再把取数结果塞进提示词，改为自己跑取数命令')
 })
 
 test('test route posts an interactive card to webhook', async () => {
@@ -207,8 +217,14 @@ test('review prompt asks the user before sending', async () => {
   assert.match(text, /不要发送/)
   assert.match(text, /日报提示词（格式、文风、条数一律以它为准）/, '会话里应直接带上提示词正文')
   assert.match(text, /测试提示词|生成今日工作日报/, '带上的是提示词文件的内容')
-  assert.match(text, /不要调用任何技能/, '流程自包含，不再依赖已删除的技能')
+  assert.doesNotMatch(text, /技能/, '提示词里不应出现技能字样')
   assert.match(text, /collect\.mjs --date 2026-12-11/, '取数命令带业务日期')
+  assert.match(text, /^最终目的：生成符合团队规范/, '提示词应以完整提示词开头')
+  assert.match(text, /输出 JSON：`date` \/ `since` \/ `repositories/, '取数说明应写清输出结构')
+  assert.match(text, /同时落盘 .*collect-2026-12-11\.json/, '取数说明应写清快照落盘路径')
+  assert.match(text, /严禁混入他人提交/, '取数说明应写清只统计本人提交')
+  assert.match(text, /该仓库未取到提交/, '取数说明应写清仓库出错时的口径')
+  assert.match(text, /不要发送空日报/, '取数说明应写清空提交时的口径')
 })
 
 test('fallback sends an existing draft and marks the date', async () => {
