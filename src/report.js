@@ -45,19 +45,19 @@ export function newSession(ctx, title, promptText) {
 }
 
 /** 会话提示词的公共段：提示词正文只来自配置。 */
-function sessionHeader(config, date, draft) {
-  return [collectGuide(date), '', reportContext(config, date, `；草稿文件：${draft}`)]
+function sessionHeader(config, draft) {
+  return [collectGuide(), '', reportContext(config, `；草稿文件：${draft}`)]
 }
 
 /** 阶段①：生成草稿 → 弹窗问用户要不要改 → 按回答发送。 */
 export function invokeReview(ctx, config, date) {
-  const draft = draftPath(date)
+  const draft = `${PLUGIN_STATE_DIR}/draft-<当天日期>.md`
   const prompt = [
-    ...sessionHeader(config, date, draft),
+    ...sessionHeader(config, draft),
     '1. 只生成草稿，不要发送：用 collect 收集配置中仓库当日提交（只统计本人的提交），按上面的日报提示词把提交组织成日报正文，写入草稿文件。若没有任何提交，不要发空日报，直接告诉用户。',
     '2. 用 ask_user_question 弹卡片问用户：「今日日报已就绪，要修改后再发吗？」选项写「直接发送」「我要修改」，并允许用户输入自己的答案。',
     '3. 用户选「直接发送」：草稿就是最终稿。用户选「我要修改」或直接在输入框写了内容：按用户写的改写草稿；用户文本本身就是完整日报时直接采用。把最终稿覆盖写入草稿文件。',
-    `4. 发送：\`${sendCommand(date, draft)}\`。若返回 already-sent，说明兜底已发，不要再发。`,
+    `4. 发送：\`${sendCommand(draft)}\`。若返回 already-sent，说明兜底已发，不要再发。`,
     '5. 只回报发送结果与提交数量，不要回显完整 Webhook。',
   ].join('\n')
   return newSession(ctx, `飞书日报待确认 · ${date}`, prompt)
@@ -65,12 +65,12 @@ export function invokeReview(ctx, config, date) {
 
 /** 兜底／立即发送：不询问，直接生成并发送。 */
 export function invokeDirect(ctx, config, date, note) {
-  const draft = draftPath(date)
+  const draft = `${PLUGIN_STATE_DIR}/draft-<当天日期>.md`
   const prompt = [
-    ...sessionHeader(config, date, draft),
+    ...sessionHeader(config, draft),
     '1. 用 collect 收集配置中仓库当日提交（只统计本人的提交），按上面的日报提示词把提交组织成日报正文，写入草稿文件。',
     '2. 若没有任何提交，不要发送空日报，直接告诉用户。',
-    `3. 发送：\`${sendCommand(date, draft)}\`。若返回 already-sent，说明已经发过，不要重发。`,
+    `3. 发送：\`${sendCommand(draft)}\`。若返回 already-sent，说明已经发过，不要重发。`,
     note || '',
   ].filter(Boolean).join('\n')
   return newSession(ctx, `飞书日报 · ${date}`, prompt)
@@ -88,9 +88,9 @@ export async function sendTestCard() {
   if (!config.webhook) throw new Error('还没有填写 Webhook')
   const file = path.join(PLUGIN_STATE_DIR, `test-${Date.now()}.md`)
   fs.mkdirSync(PLUGIN_STATE_DIR, { recursive: true, mode: PRIVATE_DIR_MODE })
-  fs.writeFileSync(file, '✅ 飞书日报机器人连接正常。\n\nWebhook 可用，到点自动发日报；草稿会提前生成，可以先看先改。\n', { encoding: 'utf8', mode: PRIVATE_FILE_MODE })
+  fs.writeFileSync(file, '🧪 飞书日报 · 连接测试\n✅ 飞书日报机器人连接正常。\n\nWebhook 可用，到点自动发日报；草稿会提前生成，可以先看先改。\n', { encoding: 'utf8', mode: PRIVATE_FILE_MODE })
   try {
-    return await runJsonScript(SEND, ['--text-file', file, '--title', '🧪 飞书日报 · 连接测试', '--no-mark'])
+    return await runJsonScript(SEND, ['--text-file', file, '--no-mark'])
   } finally {
     try { fs.unlinkSync(file) } catch { /* ignore */ }
   }

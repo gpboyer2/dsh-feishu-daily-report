@@ -16,7 +16,8 @@ import { readConfig } from '../src/config.js'
 import { readState, markSent } from '../src/state.js'
 import { assertDate, businessDate } from '../src/schedule.js'
 import { PLUGIN_STATE_DIR as STATE_DIR } from '../src/paths.js'
-import { postReportCard } from '../src/feishu.js'
+import { stripLineIndent } from '../utils/string.js'
+import { postReportText } from '../src/feishu.js'
 
 async function main() {
   const config = readConfig()
@@ -30,11 +31,10 @@ async function main() {
   } else {
     text = await readStdin()
   }
-  text = text.trim()
+  text = stripLineIndent(text)
   if (!text) throw new Error('日报内容为空，拒绝发送')
 
   const date = assertDate(arg('date', businessDate(config)))
-  const title = arg('title', `📮 今日工作日报 · ${date}`)
   const force = process.argv.includes('--force')
   const noMark = process.argv.includes('--no-mark')
   const alreadySent = () => !force && !noMark && readState().sentDate === date
@@ -57,7 +57,7 @@ async function main() {
       guard()
       if (alreadySent()) return { ok: false, reason: 'already-sent', date }
       guard()
-      const receipt = await postReportCard(webhook, title, text)
+      const receipt = await postReportText(webhook, text)
       // 投递成功后无条件标记 sentDate，是否易主不影响已投递事实。
       const delivered = true
       if (noMark) return { ok: true, ...receipt, chars: text.length, date, delivered, marked: false }

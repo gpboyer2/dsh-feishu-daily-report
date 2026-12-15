@@ -1,24 +1,12 @@
 import { isJsonObject, parseJsonObject, parseJsonResponse } from '../utils/json.js'
 import { requestText } from '../utils/http.js'
 
-export function reportCard(title, text) {
-  return {
-    config: { wide_screen_mode: true },
-    header: { title: { tag: 'plain_text', content: title }, template: 'blue' },
-    elements: [
-      { tag: 'div', text: { tag: 'lark_md', content: text } },
-      { tag: 'hr' },
-      { tag: 'note', elements: [{ tag: 'plain_text', content: '由 DSH 日报插件发送' }] },
-    ],
-  }
-}
-
-/** 只负责卡片投递与回执校验；同日幂等由发送脚本负责。 */
-export async function postReportCard(webhook, title, text) {
+/** 只负责纯文本投递与回执校验；同日幂等由发送脚本负责。 */
+export async function postReportText(webhook, text) {
   const { response, text: bodyText } = await requestText(webhook, {
     method: 'POST',
     headers: { 'content-type': 'application/json; charset=utf-8' },
-    body: { msg_type: 'interactive', card: reportCard(title, text) },
+    body: { msg_type: 'text', content: { text } },
     timeoutMs: 10000,
   })
   if (!response.ok) {
