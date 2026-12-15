@@ -1,11 +1,12 @@
 import { errorMessage } from '../utils/error.js'
+import { hasText } from '../utils/string.js'
 import { json, readBody } from '../utils/http.js'
 import { readPublicState } from './status.js'
 import { readHostConfig as readConfig, applyConfig } from './config.js'
 import { patchState, markSent } from './state.js'
 import { today, readDraft, writeDraft } from './draft.js'
 import { invokeDirect, sendDraft, sendTestCard } from './report.js'
-import { invokePreview, waitForPreview } from './preview.js'
+import { invokePreview, waitForPreview, readPreview, previewSnapshot } from './preview.js'
 import { log } from './log.js'
 
 const API = '/api/feishu-daily-report'
@@ -37,15 +38,21 @@ export function createRoutes(ctx, scheduleAll) {
       handler: async () => json({ ok: true, result: await sendTestCard() }),
     },
     {
-      path: `${API}/preview`, methods: ['POST'],
-      handler: async () => {
+      path: `${API}/preview`, methods: ['GET', 'POST'],
+      handler: async (request) => {
+        if (request.method === 'GET') {
+          const date = today(readConfig())
+          const text = readPreview(date)
+          return json({ ok: true, date, text, ready: hasText(text) })
+        }
         if (previewRunning) throw new Error('上一份预览还在生成，请稍候')
         previewRunning = true
         try {
           const config = readConfig()
           const date = today(config)
+          const before = previewSnapshot()
           await invokePreview(ctx, config, date)
-          const text = await waitForPreview(date)
+          const text = await waitForPreview(before)
           return json({ ok: true, date, text })
         } finally {
           previewRunning = false
@@ -58,7 +65,7 @@ export function createRoutes(ctx, scheduleAll) {
         const date = today(readConfig())
         if (request.method === 'GET') {
           const text = readDraft(date)
-          return json({ ok: true, date, text, ready: Boolean(text.trim()) })
+          return json({ ok: true, date, text, ready: hasText(text) })
         }
         const body = await readBody(request)
         if (typeof body.text !== 'string') throw new Error('缺少 text')
@@ -72,11 +79,11 @@ export function createRoutes(ctx, scheduleAll) {
       handler: async (request) => {
         const date = today(readConfig())
         const body = await readBody(request)
-        const hasText = Object.hasOwn(body, 'text')
-        if (hasText && (typeof body.text !== 'string' || !body.text.trim())) throw new Error('日报内容为空或不是文本，拒绝发送')
+        const textProvided = Object.hasOwn(body, 'text')
+        if (textProvided && !hasText(body.text)) throw new Error('日报内容为空或不是文本，拒绝发送')
         // 发送同样是写入类请求：日期必须带且必须是今天，不给「旧页面不带日期」留口子。
         assertCurrentDate(body, date)
-        if (hasText) writeDraft(date, body.text)
+        if (textProvided) writeDraft(date, body.text)
         const result = await sendDraft(date)
         // 已投递即补记 sentDate，sentToday 据此禁用发送按钮，避免重投。
         if (result.delivered) {

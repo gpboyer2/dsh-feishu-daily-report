@@ -131,23 +131,23 @@
       webhookMasked: "",
       prompt: "",
       repositories: [],
-      authors: [],
       defaultRepositories: [],
       schedule: normalizeSchedule({}),
       savedTimezone: normalizeSchedule({}).timezone,
       nextRunAt: null,
       deadlineAt: null,
       draftReady: false,
+      previewReady: false,
       sentDate: null,
       sentToday: false
     };
   }
-  var RUNTIME_FIELDS = ["date", "webhookSet", "webhookMasked", "nextRunAt", "deadlineAt", "draftReady", "sentDate", "sentToday", "lastRunAt", "lastResult", "defaultRepositories", "savedTimezone"];
+  var RUNTIME_FIELDS = ["date", "webhookSet", "webhookMasked", "nextRunAt", "deadlineAt", "draftReady", "previewReady", "sentDate", "sentToday", "lastRunAt", "lastResult", "defaultRepositories", "savedTimezone"];
   function runtimePatch(result) {
     return pickOwn(result, RUNTIME_FIELDS);
   }
   function validateRuntime(result) {
-    for (const key of ["webhookSet", "draftReady", "sentToday"]) {
+    for (const key of ["webhookSet", "draftReady", "previewReady", "sentToday"]) {
       if (Object.hasOwn(result, key)) assertResponseField(typeof result[key] === "boolean", key);
     }
     for (const key of ["nextRunAt", "deadlineAt", "lastRunAt"]) {
@@ -166,7 +166,7 @@
   }
   function stateData(result) {
     validateRuntime(result);
-    for (const key of ["repositories", "authors"]) {
+    for (const key of ["repositories"]) {
       assertResponseField(Array.isArray(result[key]) && result[key].every((item) => typeof item === "string"), key);
     }
     assertResponseField(typeof result.prompt === "string", "prompt");
@@ -202,19 +202,15 @@
       prompt: result.prompt,
       webhook: result.webhook ?? "",
       repositories: result.repositories,
-      authors: result.authors,
       schedule: normalizeSchedule(schedule)
     };
   }
   function configBody(data) {
-    const { webhook, prompt, repositories, authors, schedule } = data;
-    return { webhook, prompt, repositories, authors, schedule };
+    const { webhook, prompt, repositories, schedule } = data;
+    return { webhook, prompt, repositories, schedule };
   }
   function formatPreview(result) {
     return (result.text || "").trim();
-  }
-  function hasReportText(text) {
-    return typeof text === "string" && text.trim().length > 0;
   }
 
   // src/client/api.js
@@ -232,6 +228,7 @@
       assertResponseField(typeof result.text === "string", `${path}.text`);
       assertResponseField(isBusinessDate(result.date), `${path}.date`);
       if (path === "/draft") assertResponseField(typeof result.ready === "boolean", "draft.ready");
+      if (path === "/preview" && method === "GET") assertResponseField(typeof result.ready === "boolean", "preview.ready");
     }
     if (path === "/config") {
       assertResponseField(typeof result.webhookMasked === "string", "config.webhookMasked");
@@ -247,6 +244,11 @@
       }
     }
     return result;
+  }
+
+  // utils/string.js
+  function hasText(value) {
+    return typeof value === "string" && value.trim().length > 0;
   }
 
   // utils/dom.js
@@ -267,12 +269,6 @@
       const ref = React.useRef(null);
       React.useEffect(() => resizeTextarea(ref.current), [value]);
       return ref;
-    };
-  }
-  function createUseDialog(React) {
-    return function useDialog() {
-      const [open, setOpen] = React.useState(false);
-      return { open, show: () => setOpen(true), hide: () => setOpen(false) };
     };
   }
   function createUseDatedValue(React) {
@@ -553,87 +549,41 @@
         )
       );
     }
-    function ReportTextEditor({ label, hint, text, onChange, disabled, children }) {
+    function PreviewDraftEditor({ text, onChange, onSend, onDiscard, disabled, sent, ready }) {
       return h(
         "div",
         { className: "fdr-draft" },
-        h("div", { className: "fdr-label" }, label, h("span", { className: "fdr-hint" }, hint)),
-        h("textarea", { className: "fdr-textarea fdr-draft-text", "aria-label": label, value: text, disabled, onChange: (event) => onChange(event.target.value) }),
-        h("div", { className: "fdr-actions" }, children)
-      );
-    }
-    function DraftEditor({ text, onChange, onSend, onReload, disabled, sent, ready }) {
-      return h(
-        ReportTextEditor,
-        { label: "待确认草稿", hint: "可直接改，改完点发送", text, onChange, disabled },
-        h(Button, { primary: true, disabled: disabled || sent || !ready || !hasReportText(text), onClick: onSend }, "发送这份草稿"),
-        h(Button, { disabled, onClick: onReload }, "重新读取")
-      );
-    }
-    function PreviewPanel({ text, onChange, onSend, onSave, disabled, sent, ready }) {
-      return h(
-        ReportTextEditor,
-        { label: "日报预览", hint: "不满意可以直接改，改完点发送；不改就是这份发出去", text, onChange, disabled },
-        h(Button, { primary: true, disabled: disabled || sent || !ready || !hasReportText(text), onClick: onSend }, "发送这份预览"),
-        h(Button, { disabled: disabled || !ready || !hasReportText(text), onClick: onSave }, "存为待确认草稿")
-      );
-    }
-    function Dialog({ label, title, text, onCancel, children }) {
-      return h(
-        "div",
-        { className: "fdr-modal-backdrop", role: "presentation", onClick: onCancel },
+        h("div", { className: "fdr-label" }, "预览草稿", h("span", { className: "fdr-hint" }, "不满意可以直接改，改完点发送；不改就是这份发出去")),
+        h("textarea", { className: "fdr-textarea fdr-draft-text", "aria-label": "预览草稿", value: text, disabled, onChange: (event) => onChange(event.target.value) }),
         h(
           "div",
-          {
-            className: "fdr-modal",
-            role: "dialog",
-            "aria-modal": "true",
-            "aria-label": label,
-            onClick: (event) => event.stopPropagation()
-          },
-          h("div", { className: "fdr-modal-title" }, title),
-          text ? h("p", { className: "fdr-modal-text" }, text) : null,
-          h("div", { className: "fdr-actions" }, children)
+          { className: "fdr-actions" },
+          h(Button, { primary: true, disabled: disabled || sent || !ready || !hasText(text), onClick: onSend }, "发送这份日报"),
+          h(Button, { disabled, onClick: onDiscard }, "弃用这份草稿")
         )
       );
     }
-    function DraftChoiceDialog({ onViewDraft, onRegenerate, onCancel }) {
-      return h(
-        Dialog,
-        {
-          label: "今天已有草稿",
-          title: "今天已经有草稿了",
-          text: "要看当天草稿，还是重新收集提交生成一份新的？",
-          onCancel
-        },
-        h(Button, { primary: true, onClick: onViewDraft }, "看草稿"),
-        h(Button, { onClick: onRegenerate }, "重新生成新的"),
-        h(Button, { onClick: onCancel }, "取消")
-      );
-    }
-    return { Field, Button, RepositoryFields, ScheduleFields, DraftEditor, PreviewPanel, DraftChoiceDialog };
+    return { Field, Button, RepositoryFields, ScheduleFields, PreviewDraftEditor };
   }
 
   // src/client/page.js
   function createComponents(React, options = {}) {
     const h = React.createElement;
     const pickDirectory = typeof options.pickDirectory === "function" ? options.pickDirectory : null;
-    const { Field, Button, RepositoryFields, ScheduleFields, DraftEditor, PreviewPanel, DraftChoiceDialog } = createFields(React);
+    const { Field, Button, RepositoryFields, ScheduleFields, PreviewDraftEditor } = createFields(React);
     const useAction = createUseAction(React);
     const useAutoSizeTextarea = createUseAutoSizeTextarea(React);
     const useDatedValue = createUseDatedValue(React);
-    const useDialog = createUseDialog(React);
     const useReportState = createUseReportState(React);
     function Page() {
       const { busy, status, setStatus, run } = useAction();
-      const { data, patch, draftText, draftDate, editDraft, loaded, error, notice, refresh, applyRuntime, saved } = useReportState(busy);
+      const { data, patch, draftText, draftDate, loaded, error, notice, refresh, applyRuntime, saved } = useReportState(busy);
       const preview = useDatedValue(data.date);
-      const draftChoice = useDialog();
       const delivered = useDatedValue(data.date);
       const promptRef = useAutoSizeTextarea(data.prompt);
       const blocked = Boolean(busy) || !loaded;
       const sent = Boolean(data.sentToday) || Boolean(delivered.value) && delivered.date === data.date;
-      function mutate(key, path, body, message, { draft = false, config = false } = {}) {
+      function mutate(key, path, body, message, { config = false } = {}) {
         return run(key, async () => {
           try {
             return await api(path, { method: "POST", body });
@@ -646,11 +596,8 @@
           applyRuntime(result);
           if (result?.result?.delivered && data.date) delivered.set(true, data.date);
           if (config) saved();
-          await refresh({ draft });
+          await refresh();
         });
-      }
-      function reloadDraft() {
-        return run("draft-load", () => refresh({ draft: true }), "草稿已重新读取", "正在读取草稿…");
       }
       function save() {
         return mutate("save", "/config", configBody(data), "配置已保存", { config: true });
@@ -675,29 +622,27 @@
       function showPreview(result) {
         preview.set(formatPreview(result), result.date ?? null);
       }
-      function generatePreview() {
+      function previewContent() {
         return run(
-          "preview",
-          () => api("/preview", { method: "POST", body: {} }),
-          "预览已生成（未发送），可以直接改",
+          "preview-content",
+          async () => {
+            if (hasText(draftText)) return { text: draftText, date: draftDate, source: "existing" };
+            if (data.draftReady) {
+              const draft = await api("/draft");
+              if (draft.ready) return { text: draft.text, date: draft.date, source: "existing" };
+            }
+            if (hasText(preview.value)) return { text: preview.value, date: preview.date, source: "existing" };
+            if (data.previewReady) {
+              const existing = await api("/preview");
+              if (existing.ready) return { text: existing.text, date: existing.date, source: "existing" };
+            }
+            const generated = await api("/preview", { method: "POST", body: {} });
+            return { text: generated.text, date: generated.date, source: "generated" };
+          },
+          (result) => result.source === "generated" ? "预览已生成（未发送），可以直接改" : "已显示当天已有内容（未发送），可以直接改",
           "正在收集提交并生成日报文案，约 20–60 秒…",
           showPreview
         );
-      }
-      function loadDraftPreview() {
-        return run("preview-draft", async () => {
-          if (hasReportText(draftText)) return { text: draftText, date: draftDate };
-          const draft = await api("/draft");
-          if (!draft.ready) throw new Error("今天还没有草稿");
-          return { text: draft.text, date: draft.date };
-        }, "已显示当天草稿（未发送），可以直接改", "正在读取当天草稿…", showPreview);
-      }
-      function previewContent() {
-        if (data.draftReady) {
-          draftChoice.show();
-          return null;
-        }
-        return generatePreview();
       }
       const sendMessage = (label) => (result) => {
         const outcome = result.result || {};
@@ -708,8 +653,9 @@
       function sendPreview() {
         return mutate("preview-send", "/draft/send", { text: preview.value, date: preview.date }, sendMessage("预览已发送"));
       }
-      function savePreviewAsDraft() {
-        return mutate("preview-save", "/draft", { text: preview.value, date: preview.date }, "已存为待确认草稿", { draft: true });
+      function discardPreview() {
+        preview.set(null, null);
+        setStatus("已弃用这份草稿，可以重新预览");
       }
       const connected = data.webhookSet;
       return h(
@@ -771,42 +717,21 @@
             { className: "fdr-actions" },
             h(Button, { primary: true, disabled: blocked, onClick: save }, "保存配置"),
             h(Button, { disabled: blocked || !connected, onClick: () => run("test", () => api("/test", { method: "POST", body: {} }), "测试消息已发出") }, "测试 Webhook"),
-            h(Button, { disabled: blocked, onClick: previewContent }, "预览发送内容"),
-            h(Button, { primary: true, disabled: blocked || !connected || sent || !preview.date || !hasReportText(preview.value), onClick: sendPreview }, "立即发送")
+            h(Button, { disabled: blocked, onClick: previewContent }, "预览发送内容")
           ),
-          data.draftReady || draftText ? h(DraftEditor, {
-            text: draftText,
-            disabled: blocked,
-            sent,
-            ready: Boolean(draftDate),
-            onChange: editDraft,
-            onReload: reloadDraft,
-            onSend: () => mutate("draft-send", "/draft/send", { text: draftText, date: draftDate }, sendMessage("草稿已发送"))
-          }) : null,
           error || status || notice || !loaded ? h("div", {
             className: "fdr-hint",
             role: "status",
             style: { color: error || /失败|作废/.test(status + notice) ? "#d92d20" : "var(--dsw-alias-state-success-primary,#17803d)" }
           }, error || [status, notice].filter(Boolean).join("；") || "正在读取配置…") : null,
-          preview.value !== null ? h(PreviewPanel, {
+          preview.value !== null ? h(PreviewDraftEditor, {
             text: preview.value,
             onChange: (text) => preview.set(text, preview.date),
             onSend: sendPreview,
-            onSave: savePreviewAsDraft,
+            onDiscard: discardPreview,
             disabled: blocked,
             sent,
             ready: Boolean(preview.date)
-          }) : null,
-          draftChoice.open ? h(DraftChoiceDialog, {
-            onViewDraft: () => {
-              draftChoice.hide();
-              loadDraftPreview();
-            },
-            onRegenerate: () => {
-              draftChoice.hide();
-              generatePreview();
-            },
-            onCancel: draftChoice.hide
           }) : null
         )
       );

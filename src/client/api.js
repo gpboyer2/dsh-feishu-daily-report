@@ -19,6 +19,7 @@ export async function api(path, options = {}) {
     assertField(typeof result.text === 'string', `${path}.text`)
     assertField(isBusinessDate(result.date), `${path}.date`)
     if (path === '/draft') assertField(typeof result.ready === 'boolean', 'draft.ready')
+    if (path === '/preview' && method === 'GET') assertField(typeof result.ready === 'boolean', 'preview.ready')
   }
   if (path === '/config') {
     assertField(typeof result.webhookMasked === 'string', 'config.webhookMasked')

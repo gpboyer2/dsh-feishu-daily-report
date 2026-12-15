@@ -1,25 +1,24 @@
 import { toggleItem } from '../../utils/array.js'
 import { api } from './api.js'
-import { configBody, formatPreview, hasReportText } from './model.js'
-import { createUseAction, createUseAutoSizeTextarea, createUseDatedValue, createUseDialog } from '../../utils/react.js'
+import { configBody, formatPreview } from './model.js'
+import { hasText } from '../../utils/string.js'
+import { createUseAction, createUseAutoSizeTextarea, createUseDatedValue } from '../../utils/react.js'
 import { createUseReportState } from './state.js'
 import { createFields } from './components.js'
 
 export function createComponents(React, options = {}) {
   const h = React.createElement
   const pickDirectory = typeof options.pickDirectory === 'function' ? options.pickDirectory : null
-  const { Field, Button, RepositoryFields, ScheduleFields, DraftEditor, PreviewPanel, DraftChoiceDialog } = createFields(React)
+  const { Field, Button, RepositoryFields, ScheduleFields, PreviewDraftEditor } = createFields(React)
   const useAction = createUseAction(React)
   const useAutoSizeTextarea = createUseAutoSizeTextarea(React)
   const useDatedValue = createUseDatedValue(React)
-  const useDialog = createUseDialog(React)
   const useReportState = createUseReportState(React)
 
   function Page() {
     const { busy, status, setStatus, run } = useAction()
-    const { data, patch, draftText, draftDate, editDraft, loaded, error, notice, refresh, applyRuntime, saved } = useReportState(busy)
+    const { data, patch, draftText, draftDate, loaded, error, notice, refresh, applyRuntime, saved } = useReportState(busy)
     const preview = useDatedValue(data.date)
-    const draftChoice = useDialog()
     const delivered = useDatedValue(data.date)
     const promptRef = useAutoSizeTextarea(data.prompt)
     const blocked = Boolean(busy) || !loaded
@@ -27,8 +26,8 @@ export function createComponents(React, options = {}) {
     // 投递成功即本地锁定发送按钮：即使服务端标记 sentDate 失败，回执的 delivered 也禁止再点出第二张卡。
     const sent = Boolean(data.sentToday) || (Boolean(delivered.value) && delivered.date === data.date)
 
-    function mutate(key, path, body, message, { draft = false, config = false } = {}) {
-      // 失败后也刷新一次：跨日被拒时页面立刻拿到新日期与作废后的草稿。
+    function mutate(key, path, body, message, { config = false } = {}) {
+      // 失败后也刷新一次：跨日被拒时页面立刻拿到新日期与作废的内容。
       return run(key, async () => {
         try {
           return await api(path, { method: 'POST', body })
@@ -40,12 +39,8 @@ export function createComponents(React, options = {}) {
         applyRuntime(result)
         if (result?.result?.delivered && data.date) delivered.set(true, data.date)
         if (config) saved()
-        await refresh({ draft })
+        await refresh()
       })
-    }
-
-    function reloadDraft() {
-      return run('draft-load', () => refresh({ draft: true }), '草稿已重新读取', '正在读取草稿…')
     }
 
     function save() {
@@ -72,26 +67,25 @@ export function createComponents(React, options = {}) {
       preview.set(formatPreview(result), result.date ?? null)
     }
 
-    function generatePreview() {
-      return run('preview', () => api('/preview', { method: 'POST', body: {} }),
-        '预览已生成（未发送），可以直接改', '正在收集提交并生成日报文案，约 20–60 秒…', showPreview)
-    }
-
-    function loadDraftPreview() {
-      return run('preview-draft', async () => {
-        if (hasReportText(draftText)) return { text: draftText, date: draftDate }
-        const draft = await api('/draft')
-        if (!draft.ready) throw new Error('今天还没有草稿')
-        return { text: draft.text, date: draft.date }
-      }, '已显示当天草稿（未发送），可以直接改', '正在读取当天草稿…', showPreview)
-    }
-
     function previewContent() {
-      if (data.draftReady) {
-        draftChoice.show()
-        return null
-      }
-      return generatePreview()
+      // 已有内容直接显示，缺失才现场生成；一个动作锁内完成。
+      return run('preview-content', async () => {
+        if (hasText(draftText)) return { text: draftText, date: draftDate, source: 'existing' }
+        if (data.draftReady) {
+          const draft = await api('/draft')
+          if (draft.ready) return { text: draft.text, date: draft.date, source: 'existing' }
+        }
+        if (hasText(preview.value)) return { text: preview.value, date: preview.date, source: 'existing' }
+        if (data.previewReady) {
+          const existing = await api('/preview')
+          if (existing.ready) return { text: existing.text, date: existing.date, source: 'existing' }
+        }
+        const generated = await api('/preview', { method: 'POST', body: {} })
+        return { text: generated.text, date: generated.date, source: 'generated' }
+      }, (result) => result.source === 'generated'
+        ? '预览已生成（未发送），可以直接改'
+        : '已显示当天已有内容（未发送），可以直接改',
+      '正在收集提交并生成日报文案，约 20–60 秒…', showPreview)
     }
 
     // 投递回执明确告知已发送；sent 本地锁定按钮，用户不会再点出第二张卡。
@@ -104,9 +98,9 @@ export function createComponents(React, options = {}) {
     function sendPreview() {
       return mutate('preview-send', '/draft/send', { text: preview.value, date: preview.date }, sendMessage('预览已发送'))
     }
-
-    function savePreviewAsDraft() {
-      return mutate('preview-save', '/draft', { text: preview.value, date: preview.date }, '已存为待确认草稿', { draft: true })
+    function discardPreview() {
+      preview.set(null, null)
+      setStatus('已弃用这份草稿，可以重新预览')
     }
 
     const connected = data.webhookSet
@@ -142,25 +136,16 @@ export function createComponents(React, options = {}) {
         h('div', { className: 'fdr-actions' },
           h(Button, { primary: true, disabled: blocked, onClick: save }, '保存配置'),
           h(Button, { disabled: blocked || !connected, onClick: () => run('test', () => api('/test', { method: 'POST', body: {} }), '测试消息已发出') }, '测试 Webhook'),
-          h(Button, { disabled: blocked, onClick: previewContent }, '预览发送内容'),
-          h(Button, { primary: true, disabled: blocked || !connected || sent || !preview.date || !hasReportText(preview.value), onClick: sendPreview }, '立即发送')
+          h(Button, { disabled: blocked, onClick: previewContent }, '预览发送内容')
         ),
-        (data.draftReady || draftText) ? h(DraftEditor, {
-          text: draftText, disabled: blocked, sent, ready: Boolean(draftDate), onChange: editDraft, onReload: reloadDraft,
-          onSend: () => mutate('draft-send', '/draft/send', { text: draftText, date: draftDate }, sendMessage('草稿已发送')),
-        }) : null,
         (error || status || notice || !loaded) ? h('div', {
           className: 'fdr-hint', role: 'status',
           style: { color: error || /失败|作废/.test(status + notice) ? '#d92d20' : 'var(--dsw-alias-state-success-primary,#17803d)' },
         }, error || [status, notice].filter(Boolean).join('；') || '正在读取配置…') : null,
-        preview.value !== null ? h(PreviewPanel, {
-          text: preview.value, onChange: (text) => preview.set(text, preview.date), onSend: sendPreview, onSave: savePreviewAsDraft,
+        preview.value !== null ? h(PreviewDraftEditor, {
+          text: preview.value, onChange: (text) => preview.set(text, preview.date),
+          onSend: sendPreview, onDiscard: discardPreview,
           disabled: blocked, sent, ready: Boolean(preview.date),
-        }) : null,
-        draftChoice.open ? h(DraftChoiceDialog, {
-          onViewDraft: () => { draftChoice.hide(); loadDraftPreview() },
-          onRegenerate: () => { draftChoice.hide(); generatePreview() },
-          onCancel: draftChoice.hide,
         }) : null
       )
     )

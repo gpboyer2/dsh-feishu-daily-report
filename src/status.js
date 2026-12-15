@@ -1,7 +1,9 @@
 import { maskWebhook } from '../utils/mask.js'
+import { hasText } from '../utils/string.js'
 import { readHostConfig, resolvePrompt, exampleRepositories } from './config.js'
 import { readState } from './state.js'
 import { today, draftReady } from './draft.js'
+import { readPreview } from './preview.js'
 import { normalizeSchedule } from './schedule.js'
 import { PLUGIN_DIR } from './paths.js'
 
@@ -18,12 +20,12 @@ export function readPublicState() {
     date,
     webhook: config.webhook || '',
     webhookMasked: maskWebhook(config.webhook), webhookSet: Boolean(config.webhook),
-    prompt: resolvePrompt(config), repositories: config.repositories || [], authors: config.authors || [],
+    prompt: resolvePrompt(config), repositories: config.repositories || [],
     defaultRepositories: exampleRepositories(),
     schedule,
     savedTimezone: schedule.timezone,
     nextRunAt: upcoming(state.nextRunAt), deadlineAt: upcoming(state.deadlineAt),
-    draftReady: draftReady(date), sentDate: state.sentDate || null, sentToday: state.sentDate === date,
+    draftReady: draftReady(date), previewReady: hasText(readPreview(date)), sentDate: state.sentDate || null, sentToday: state.sentDate === date,
     lastRunAt: state.lastRunAt ?? null, lastResult: state.lastResult ?? null, pluginDir: PLUGIN_DIR,
   }
 }

@@ -1,7 +1,7 @@
 import { formatTime, parseTime } from '../../utils/time.js'
 import { DEFAULT_DEADLINE, SCHEDULE_MODES } from '../schedule.js'
 import { mergeUnique } from '../../utils/array.js'
-import { hasReportText } from './model.js'
+import { hasText } from '../../utils/string.js'
 
 const HOURS = Array.from({ length: 24 }, (_, index) => String(index).padStart(2, '0'))
 const MINUTES = Array.from({ length: 60 }, (_, index) => String(index).padStart(2, '0'))
@@ -76,52 +76,17 @@ export function createFields(React) {
     )
   }
 
-  /** 编辑区只复用布局和输入行为；草稿/预览各自决定动作及业务文案。 */
-  function ReportTextEditor({ label, hint, text, onChange, disabled, children }) {
+  /** 预览草稿：一个可编辑文本框，发送或弃用，不再分预览与草稿。 */
+  function PreviewDraftEditor({ text, onChange, onSend, onDiscard, disabled, sent, ready }) {
     return h('div', { className: 'fdr-draft' },
-      h('div', { className: 'fdr-label' }, label, h('span', { className: 'fdr-hint' }, hint)),
-      h('textarea', { className: 'fdr-textarea fdr-draft-text', 'aria-label': label, value: text, disabled, onChange: (event) => onChange(event.target.value) }),
-      h('div', { className: 'fdr-actions' }, children)
-    )
-  }
-
-  function DraftEditor({ text, onChange, onSend, onReload, disabled, sent, ready }) {
-    return h(ReportTextEditor, { label: '待确认草稿', hint: '可直接改，改完点发送', text, onChange, disabled },
-      h(Button, { primary: true, disabled: disabled || sent || !ready || !hasReportText(text), onClick: onSend }, '发送这份草稿'),
-      h(Button, { disabled, onClick: onReload }, '重新读取')
-    )
-  }
-
-  function PreviewPanel({ text, onChange, onSend, onSave, disabled, sent, ready }) {
-    return h(ReportTextEditor, { label: '日报预览', hint: '不满意可以直接改，改完点发送；不改就是这份发出去', text, onChange, disabled },
-      h(Button, { primary: true, disabled: disabled || sent || !ready || !hasReportText(text), onClick: onSend }, '发送这份预览'),
-      h(Button, { disabled: disabled || !ready || !hasReportText(text), onClick: onSave }, '存为待确认草稿')
-    )
-  }
-
-  function Dialog({ label, title, text, onCancel, children }) {
-    return h('div', { className: 'fdr-modal-backdrop', role: 'presentation', onClick: onCancel },
-      h('div', {
-        className: 'fdr-modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': label,
-        onClick: (event) => event.stopPropagation(),
-      },
-        h('div', { className: 'fdr-modal-title' }, title),
-        text ? h('p', { className: 'fdr-modal-text' }, text) : null,
-        h('div', { className: 'fdr-actions' }, children)
+      h('div', { className: 'fdr-label' }, '预览草稿', h('span', { className: 'fdr-hint' }, '不满意可以直接改，改完点发送；不改就是这份发出去')),
+      h('textarea', { className: 'fdr-textarea fdr-draft-text', 'aria-label': '预览草稿', value: text, disabled, onChange: (event) => onChange(event.target.value) }),
+      h('div', { className: 'fdr-actions' },
+        h(Button, { primary: true, disabled: disabled || sent || !ready || !hasText(text), onClick: onSend }, '发送这份日报'),
+        h(Button, { disabled, onClick: onDiscard }, '弃用这份草稿')
       )
     )
   }
 
-  function DraftChoiceDialog({ onViewDraft, onRegenerate, onCancel }) {
-    return h(Dialog, {
-      label: '今天已有草稿', title: '今天已经有草稿了',
-      text: '要看当天草稿，还是重新收集提交生成一份新的？', onCancel,
-    },
-      h(Button, { primary: true, onClick: onViewDraft }, '看草稿'),
-      h(Button, { onClick: onRegenerate }, '重新生成新的'),
-      h(Button, { onClick: onCancel }, '取消')
-    )
-  }
-
-  return { Field, Button, RepositoryFields, ScheduleFields, DraftEditor, PreviewPanel, DraftChoiceDialog }
+  return { Field, Button, RepositoryFields, ScheduleFields, PreviewDraftEditor }
 }

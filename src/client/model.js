@@ -7,13 +7,13 @@ import { assertResponseField as assertField } from '../../utils/http.js'
 export function initialData() {
   return {
     date: null,
-    webhook: '', webhookSet: false, webhookMasked: '', prompt: '', repositories: [], authors: [], defaultRepositories: [],
+    webhook: '', webhookSet: false, webhookMasked: '', prompt: '', repositories: [], defaultRepositories: [],
     schedule: normalizeSchedule({}), savedTimezone: normalizeSchedule({}).timezone,
-    nextRunAt: null, deadlineAt: null, draftReady: false, sentDate: null, sentToday: false,
+    nextRunAt: null, deadlineAt: null, draftReady: false, previewReady: false, sentDate: null, sentToday: false,
   }
 }
 
-const RUNTIME_FIELDS = ['date', 'webhookSet', 'webhookMasked', 'nextRunAt', 'deadlineAt', 'draftReady', 'sentDate', 'sentToday', 'lastRunAt', 'lastResult', 'defaultRepositories', 'savedTimezone']
+const RUNTIME_FIELDS = ['date', 'webhookSet', 'webhookMasked', 'nextRunAt', 'deadlineAt', 'draftReady', 'previewReady', 'sentDate', 'sentToday', 'lastRunAt', 'lastResult', 'defaultRepositories', 'savedTimezone']
 
 /** 刷新不得覆盖正在编辑的配置；缺失字段不回填，null 则必须回填。 */
 export function runtimePatch(result) {
@@ -21,7 +21,7 @@ export function runtimePatch(result) {
 }
 
 export function validateRuntime(result) {
-  for (const key of ['webhookSet', 'draftReady', 'sentToday']) {
+  for (const key of ['webhookSet', 'draftReady', 'previewReady', 'sentToday']) {
     if (Object.hasOwn(result, key)) assertField(typeof result[key] === 'boolean', key)
   }
   for (const key of ['nextRunAt', 'deadlineAt', 'lastRunAt']) {
@@ -42,7 +42,7 @@ export function validateRuntime(result) {
 
 export function stateData(result) {
   validateRuntime(result)
-  for (const key of ['repositories', 'authors']) {
+  for (const key of ['repositories']) {
     assertField(Array.isArray(result[key]) && result[key].every((item) => typeof item === 'string'), key)
   }
   assertField(typeof result.prompt === 'string', 'prompt')
@@ -67,22 +67,17 @@ export function stateData(result) {
   return {
     ...defaults, ...runtimePatch(result), prompt: result.prompt,
     webhook: result.webhook ?? '',
-    repositories: result.repositories, authors: result.authors,
+    repositories: result.repositories,
     schedule: normalizeSchedule(schedule),
   }
 }
 
 export function configBody(data) {
-  const { webhook, prompt, repositories, authors, schedule } = data
-  return { webhook, prompt, repositories, authors, schedule }
+  const { webhook, prompt, repositories, schedule } = data
+  return { webhook, prompt, repositories, schedule }
 }
 
 /** 预览只放日报正文：提交条数是给开发者看的，不进汇报内容。 */
 export function formatPreview(result) {
   return (result.text || '').trim()
-}
-
-/** 发送按钮的正文门槛：去掉首尾空白后必须有内容，空白不能冒充已生成。 */
-export function hasReportText(text) {
-  return typeof text === 'string' && text.trim().length > 0
 }
