@@ -1,7 +1,6 @@
 {
   "webhook": "",
   "prompt": "./prompt.txt",
-  "authors": [],
   "repositories": [],
   "schedule": {
     "enabled": false,

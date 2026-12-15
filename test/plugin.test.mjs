@@ -48,7 +48,7 @@ const sessionController = {
     sessionPrompts.push(spec.content[0].text)
     const date = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Shanghai' })
     fs.mkdirSync(stateDir, { recursive: true })
-    fs.writeFileSync(path.join(stateDir, `preview-${date}.md`), '今日完成：把预览接口改成返回日报正文。', 'utf8')
+    fs.writeFileSync(path.join(stateDir, `preview-${date}-${Date.now()}.md`), '今日完成：把预览接口改成返回日报正文。', 'utf8')
   },
 }
 apply({
@@ -141,23 +141,30 @@ test('preview returns the report body without sending', async () => {
   const prompt = sessionPrompts[sessionPrompts.length - 1]
   assert.match(prompt, /^最终目的：生成符合团队规范/, '预览提示词应以完整提示词开头')
   assert.doesNotMatch(prompt, /技能/, '提示词里不应出现技能字样')
-  assert.match(prompt, /只取每个仓库 `git config user\.name` 对应的提交/, '取数说明应写清只统计本人提交')
+  assert.match(prompt, /只取每个仓库 `git config user\.name` \/ `user\.email` 对应的提交/, '取数说明应写清自动读取本人身份')
   assert.match(prompt, /严禁混入他人提交/)
   assert.match(prompt, /该仓库未取到提交/, '取数说明应写清仓库出错时的口径')
   assert.match(prompt, /不要发送空日报/, '取数说明应写清空提交时的口径')
-  assert.match(prompt, /collect\.mjs --date \d{4}-\d{2}-\d{2}/, '取数命令应带实际插件路径与业务日期')
+  assert.match(prompt, /collect\.mjs/, '取数命令应带实际插件路径')
+  assert.doesNotMatch(prompt, /\d{4}-\d{2}-\d{2}/, '提示词不应出现写死的日期')
+  assert.match(prompt, /preview-<年月日时分秒>\.md/, '预览文件名按生成时刻自动生成')
   assert.doesNotMatch(prompt, /插件已经取好的当日提交/, '预览不再把取数结果塞进提示词，改为自己跑取数命令')
+  const state = await (await call('state')).json()
+  assert.equal(state.previewReady, true, '预览生成后状态应标记当天已有预览')
+  const existing = await (await call('preview', 'GET')).json()
+  assert.equal(existing.ready, true)
+  assert.match(existing.text, /把预览接口改成返回日报正文/)
 })
 
-test('test route posts an interactive card to webhook', async () => {
+test('test route posts a plain text message to webhook', async () => {
   const res = await call('test', 'POST', {})
   assert.equal(res.status, 200)
   const data = await res.json()
   assert.equal(data.ok, true)
   assert.equal(data.result.code, 0)
   assert.equal(received.length, 1)
-  assert.equal(received[0].body.msg_type, 'interactive')
-  assert.match(received[0].body.card.header.title.content, /连接测试/)
+  assert.equal(received[0].body.msg_type, 'text')
+  assert.match(received[0].body.content.text, /连接测试/)
 })
 
 test('draft can be edited from the settings page and sent', async () => {
@@ -178,7 +185,7 @@ test('draft can be edited from the settings page and sent', async () => {
   const current = await (await call('state')).json()
   assert.equal(receipt.sentDate, current.sentDate)
   assert.equal(received.length, before + 1)
-  assert.match(received[received.length - 1].body.card.elements[0].text.content, /用户改好的日报/)
+  assert.match(received[received.length - 1].body.content.text, /用户改好的日报/)
 })
 
 async function todayOf() {
@@ -208,21 +215,26 @@ test('review prompt asks the user before sending', async () => {
       prompt: async (spec) => { prompts.push(spec) },
     }),
   }
-  const sessionId = await invokeReview(ctx, { ...original, authors: ['卿贵鹏'] }, '2026-12-11')
+  const repo = path.join(tmp, 'identity-repo')
+  fs.mkdirSync(repo, { recursive: true })
+  await execFileAsync('git', ['init', '-q', repo])
+  await execFileAsync('git', ['-C', repo, 'config', 'user.name', '卿贵鹏'])
+  await execFileAsync('git', ['-C', repo, 'config', 'user.email', 'qingguipeng@qq.com'])
+  const sessionId = await invokeReview(ctx, { ...original, repositories: [repo] }, '2026-12-11')
   assert.equal(sessionId, 'session-test')
   const text = prompts[0].content[0].text
   assert.match(text, /ask_user_question/)
-  assert.match(text, /署名：卿贵鹏/, '提示词应带上日报署名')
-  assert.match(text, /日期：2026-12-11/)
-  assert.match(text, /draft-2026-12-11\.md/)
+  assert.match(text, /署名：卿贵鹏/, '提示词应带上自动读到的中文署名')
+  assert.match(text, /draft-<当天日期>\.md/, '草稿文件名按当天日期自动生成')
+  assert.doesNotMatch(text, /\d{4}-\d{2}-\d{2}/, '提示词不应出现写死的日期')
   assert.match(text, /不要发送/)
   assert.match(text, /日报提示词（格式、文风、条数一律以它为准）/, '会话里应直接带上提示词正文')
   assert.match(text, /测试提示词|生成今日工作日报/, '带上的是提示词文件的内容')
   assert.doesNotMatch(text, /技能/, '提示词里不应出现技能字样')
-  assert.match(text, /collect\.mjs --date 2026-12-11/, '取数命令带业务日期')
+  assert.match(text, /collect\.mjs/, '取数命令带实际插件路径')
   assert.match(text, /^最终目的：生成符合团队规范/, '提示词应以完整提示词开头')
   assert.match(text, /输出 JSON：`date` \/ `since` \/ `repositories/, '取数说明应写清输出结构')
-  assert.match(text, /同时落盘 .*collect-2026-12-11\.json/, '取数说明应写清快照落盘路径')
+  assert.match(text, /同时落盘 .*（文件名按当天日期自动生成）/, '取数说明应写清快照落盘口径')
   assert.match(text, /严禁混入他人提交/, '取数说明应写清只统计本人提交')
   assert.match(text, /该仓库未取到提交/, '取数说明应写清仓库出错时的口径')
   assert.match(text, /不要发送空日报/, '取数说明应写清空提交时的口径')

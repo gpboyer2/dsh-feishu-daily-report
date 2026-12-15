@@ -68,12 +68,6 @@ export function exampleRepositories() {
   }
 }
 
-/** 日报署名：优先取 authors 里的中文名，取不到就退回第一个作者。 */
-export function displayName(config) {
-  const authors = (config.authors || []).filter(Boolean)
-  return authors.find((name) => /[\u4e00-\u9fa5]/.test(name)) || authors[0] || '我'
-}
-
 export function writeConfig(patch) {
   return writeJsonLocked(CONFIG_LOCK, CONFIG_PATH, () => ({ ...readHostConfig(), ...patch }))
 }
@@ -95,10 +89,9 @@ export function configPatch(body, current = readHostConfig()) {
     if (file) promptWrite = { file, text: body.prompt }
     else patch.prompt = body.prompt
   }
-  for (const key of ['repositories', 'authors']) {
-    if (!Object.hasOwn(body, key)) continue
-    if (!Array.isArray(body[key]) || body[key].some((item) => typeof item !== 'string')) throw new Error(`${key} 必须是字符串数组`)
-    patch[key] = mergeUnique([], body[key].map((item) => item.trim()).filter(Boolean))
+  if (Object.hasOwn(body, 'repositories')) {
+    if (!Array.isArray(body.repositories) || body.repositories.some((item) => typeof item !== 'string')) throw new Error('repositories 必须是字符串数组')
+    patch.repositories = mergeUnique([], body.repositories.map((item) => item.trim()).filter(Boolean))
   }
   if (Object.hasOwn(body, 'schedule')) {
     if (!isJsonObject(body.schedule)) throw new Error('schedule 必须是 JSON 对象')

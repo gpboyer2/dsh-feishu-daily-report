@@ -53,7 +53,7 @@ apply({
 
 test.after(() => { cleanup(); for (const fn of dispose) fn?.(); webhook.close(); fs.rmSync(tmp, { recursive: true, force: true }) })
 
-test('保存 → 预览 → 编辑存草稿 → 编辑发送 → 刷新状态 → 已发后测试连接全业务闭环', async (t) => {
+test('保存 → 预览 → 编辑 → 发送 → 刷新状态 → 已发后测试连接全业务闭环', async (t) => {
   const nativeFetch = globalThis.fetch
   const calls = []
   t.mock.method(globalThis, 'fetch', async (url, init = {}) => {
@@ -73,29 +73,25 @@ test('保存 → 预览 → 编辑存草稿 → 编辑发送 → 刷新状态 �
   await waitFor(() => assert.match(screen.getByRole('status').textContent, /配置已保存/))
   assert.equal(readHostConfig().prompt, '按项目汇报业务成果')
   await user.click(button('预览发送内容'))
-  const preview = await screen.findByRole('textbox', { name: '日报预览' }, { timeout: 10000 })
+  const preview = await screen.findByRole('textbox', { name: '预览草稿' }, { timeout: 10000 })
   assert.equal(preview.value, '集成测试生成的日报正文')
   assert.equal(received.length, 0)
-  await user.clear(preview); await user.type(preview, '编辑后的预览正文')
-  await user.click(button('存为待确认草稿'))
-  const draft = await screen.findByRole('textbox', { name: '待确认草稿' })
-  await waitFor(() => assert.equal(draft.value, '编辑后的预览正文'))
-  assert.match(container.querySelector('.fdr-next').textContent, /草稿已就绪/)
-  await user.clear(draft); await user.type(draft, '最终编辑的日报正文')
-  await user.click(button('发送这份草稿'))
+  await user.clear(preview); await user.type(preview, '编辑后的日报正文')
+  await user.click(button('发送这份日报'))
   await waitFor(() => assert.match(screen.getByRole('status').textContent, /今日日报已发送，不会重复投递/), { timeout: 10000 })
   assert.equal(received.length, 1)
-  assert.equal(received[0].card.elements[0].text.content, '最终编辑的日报正文')
+  assert.equal(received[0].msg_type, 'text')
+  assert.equal(received[0].content.text, '编辑后的日报正文')
   assert.equal(readState().sentDate, today(readHostConfig()))
   assert.match(container.querySelector('.fdr-next').textContent, /今日已发/)
-  assert.equal(button('发送这份草稿').disabled, true)
-  assert.equal(button('立即发送').disabled, true)
+  assert.equal(button('发送这份日报').disabled, true)
   const mark = readState().sentDate
   await user.click(button('测试 Webhook'))
   await waitFor(() => assert.match(screen.getByRole('status').textContent, /测试消息已发出/), { timeout: 10000 })
   assert.equal(received.length, 2)
-  assert.match(received[1].card.header.title.content, /连接测试/)
+  assert.equal(received[1].msg_type, 'text')
+  assert.match(received[1].content.text, /连接测试/)
   assert.equal(readState().sentDate, mark)
-  assert.ok(calls.filter((call) => call.path.endsWith('/state')).length >= 5)
+  assert.ok(calls.filter((call) => call.path.endsWith('/state')).length >= 3)
   cleanup()
 })

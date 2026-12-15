@@ -16,6 +16,7 @@ import { toggleItem, mergeUnique, firstValid } from '../utils/array.js'
 import { resizeTextarea } from '../utils/dom.js'
 import { runJsonScript } from '../utils/process.js'
 import { sleep, sleepSync } from '../utils/async.js'
+import { escapeRegExp, stripLineIndent, hasText } from '../utils/string.js'
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'fdr-utils-'))
 test.after(() => fs.rmSync(tmp, { recursive: true, force: true }))
@@ -275,4 +276,16 @@ test('等待工具归一：同步阻塞当前线程，异步让出事件循环',
   const asyncStart = Date.now()
   await sleep(30)
   assert.ok(Date.now() - asyncStart >= 25, 'sleep 必须真的异步等待到指定时长')
+})
+
+test('文本工具按字面量转义、逐行顶格并对纯空白判无正文', () => {
+  assert.equal(escapeRegExp('a.b*c+d?'), 'a\\.b\\*c\\+d\\?')
+  assert.equal(new RegExp(`^${escapeRegExp('a.b')}$`).test('a.b'), true)
+  assert.equal(new RegExp(`^${escapeRegExp('a.b')}$`).test('axb'), false)
+  assert.equal(stripLineIndent('  第一行\n\t第二行\n'), '第一行\n第二行')
+  assert.equal(stripLineIndent('  - 一\n  - 二'), '- 一\n- 二')
+  assert.equal(hasText(' 日报正文 '), true)
+  assert.equal(hasText(' \n '), false)
+  assert.equal(hasText(null), false)
+  assert.equal(hasText(123), false)
 })

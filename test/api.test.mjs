@@ -10,7 +10,7 @@ function state() {
 test('状态 API 验证数组、嵌套 schedule 和运行字段，不把不完整对象交给组件', async (t) => {
   const stub = t.mock.method(globalThis, 'fetch', async () => new Response(JSON.stringify(state())))
   for (const patch of [
-    { repositories: null }, { repositories: [{}] }, { authors: 'name' }, { prompt: null },
+    { repositories: null }, { repositories: [{}] }, { prompt: null },
     { schedule: null }, { schedule: [] }, { schedule: {} }, { schedule: { enabled: 'true', mode: 'daily' } },
     { webhookSet: 1 }, { webhook: 1 }, { draftReady: 'true' }, { sentToday: 'false' }, { nextRunAt: 'tomorrow' }, { deadlineAt: {} },
     { date: '2026-13-45' }, { date: 20261214 },

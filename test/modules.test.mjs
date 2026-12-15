@@ -3,9 +3,12 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { execFileSync } from 'node:child_process'
 import { parseGitLog, collectRepositories } from '../src/collect.js'
-import { reportCard, postReportCard } from '../src/feishu.js'
-import { initialData, configBody, formatPreview, hasReportText } from '../src/client/model.js'
+import { dateInTimezone } from '../utils/time.js'
+import { postReportText } from '../src/feishu.js'
+import { stripLineIndent } from '../utils/string.js'
+import { initialData, configBody, formatPreview } from '../src/client/model.js'
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'fdr-modules-'))
 process.env.CC_DR_CONFIG = path.join(tmp, 'config.json')
@@ -30,12 +33,30 @@ test('Git log parsing preserves commit fields and ignores empty separators', () 
   assert.deepEqual(result.repositories[0].commits, [])
 })
 
+test('collection reads the Git identity from each repository automatically', () => {
+  const repo = path.join(tmp, 'identity-repo')
+  fs.mkdirSync(repo, { recursive: true })
+  execFileSync('git', ['init', '-q', repo])
+  execFileSync('git', ['-C', repo, 'config', 'user.name', '自动作者'])
+  execFileSync('git', ['-C', repo, 'config', 'user.email', 'auto@example.test'])
+  fs.writeFileSync(path.join(repo, 'a.txt'), 'a')
+  execFileSync('git', ['-C', repo, 'add', 'a.txt'])
+  execFileSync('git', ['-C', repo, 'commit', '-q', '-m', '本人提交'])
+  fs.writeFileSync(path.join(repo, 'b.txt'), 'b')
+  execFileSync('git', ['-C', repo, 'add', 'b.txt'])
+  execFileSync('git', ['-C', repo, '-c', 'user.name=别人', '-c', 'user.email=other@example.test', 'commit', '-q', '-m', '他人提交'])
+  const result = collectRepositories({ repositories: [repo] }, { date: dateInTimezone('Asia/Shanghai') })
+  assert.equal(result.repositories[0].author, '自动作者|auto@example.test')
+  assert.deepEqual(result.repositories[0].commits.map((item) => item.subject), ['本人提交'])
+})
+
 test('configuration separates CLI strict reads from Host seeding and limits editable fields', () => {
   assert.throws(() => readConfig(), /缺少配置文件/)
   assert.equal(readHostConfig().webhook, '')
   writeConfig({ webhook: 'https://example.test/abcdefghijkl' })
   const { patch } = configPatch({ webhook: 'https://example.test/abcd…ijkl', repositories: [' repo ', ''], authors: [' name '], ignored: 'field' })
-  assert.deepEqual(patch, { repositories: ['repo'], authors: ['name'] })
+  assert.deepEqual(patch, { repositories: ['repo'] })
+  assert.equal(configPatch({ authors: [' name '] }).patch.authors, undefined, '作者身份自动读取，不再从配置写入')
   assert.equal(writeConfig(patch).webhook, 'https://example.test/abcdefghijkl')
   assert.throws(() => configPatch({ schedule: { mode: 'invalid' } }), /定时模式/)
   assert.throws(() => configPatch({ schedule: { deadline: 'bad' } }), /HH:mm/)
@@ -81,30 +102,33 @@ test('Host and sender share state while preview remains separate from editable d
   assert.equal(draftReady(date), false)
   writeDraft(date, '用户修改过的草稿\n')
   assert.equal(draftReady(date), true)
-  fs.writeFileSync(previewPath(date), '另一份预览')
+  fs.writeFileSync(previewPath('2026-12-14-120000'), '另一份预览')
   assert.equal(readDraft(date), '用户修改过的草稿\n')
-  await assert.rejects(waitForPreview('never-created', 0), /生成预览超时/)
+  await assert.rejects(waitForPreview(new Set(), 0), /生成预览超时/)
 })
 
-test('card delivery preserves content and validates HTTP plus Feishu receipt codes', async (t) => {
-  assert.equal(reportCard('标题', '正文').elements[0].text.content, '正文')
-  const stub = t.mock.method(globalThis, 'fetch', async () => new Response('{"StatusCode":0}', { status: 200 }))
-  assert.deepEqual(await postReportCard('https://example.test/hook', '标题', '正文'), { httpStatus: 200, code: 0 })
+test('纯文本投递保留正文并校验 HTTP 与飞书回执，正文逐行顶格', async (t) => {
+  assert.equal(stripLineIndent('  - 第一行\n  - 第二行\n'), '- 第一行\n- 第二行')
+  assert.equal(stripLineIndent('  第一行\n\t第二行'), '第一行\n第二行')
+  let sent
+  const stub = t.mock.method(globalThis, 'fetch', async (url, init) => {
+    sent = JSON.parse(init.body)
+    return new Response('{"StatusCode":0}', { status: 200 })
+  })
+  assert.deepEqual(await postReportText('https://example.test/hook', '正文'), { httpStatus: 200, code: 0 })
+  assert.deepEqual(sent, { msg_type: 'text', content: { text: '正文' } })
   stub.mock.mockImplementation(async () => new Response('{"code":123,"msg":"rejected"}', { status: 200 }))
-  await assert.rejects(postReportCard('https://example.test/hook', '标题', '正文'), /code=123.*rejected/)
+  await assert.rejects(postReportText('https://example.test/hook', '正文'), /code=123.*rejected/)
   stub.mock.mockImplementation(async () => new Response('bad-gateway', { status: 502 }))
-  await assert.rejects(postReportCard('https://example.test/hook', '标题', '正文'), /HTTP 502/)
+  await assert.rejects(postReportText('https://example.test/hook', '正文'), /HTTP 502/)
 })
 
 test('client model emits only configuration fields and keeps preview to the report body', () => {
   const data = initialData()
   data.lastResult = 'internal'
-  assert.deepEqual(Object.keys(configBody(data)), ['webhook', 'prompt', 'repositories', 'authors', 'schedule'])
+  assert.deepEqual(Object.keys(configBody(data)), ['webhook', 'prompt', 'repositories', 'schedule'])
   assert.equal(formatPreview({ text: ' 日报正文 ', repositories: [{ name: 'repo', commits: [1, 2] }] }), '日报正文')
   assert.equal(formatPreview({ text: '今天没有提交' }), '今天没有提交')
-  assert.equal(hasReportText(' 日报正文 '), true)
-  assert.equal(hasReportText(' \n '), false)
-  assert.equal(hasReportText(null), false)
   assert.notEqual(initialData().schedule, initialData().schedule)
 })
 
@@ -113,11 +137,11 @@ test('invalid Feishu receipts never become successful deliveries', async (t) => 
   for (const text of ['null', '', 'not-json', '[]', '{}', '{"code":null}', '{"code":false}', '{"code":""}', '{"code":{}}']) {
     await t.test(JSON.stringify(text), async () => {
       stub.mock.mockImplementation(async () => new Response(text))
-      await assert.rejects(postReportCard('http://test.invalid/hook', '标题', '正文'), /JSON|状态码/)
+      await assert.rejects(postReportText('http://test.invalid/hook', '正文'), /JSON|状态码/)
     })
   }
   stub.mock.mockImplementation(async () => new Response('null', { status: 500 }))
-  await assert.rejects(postReportCard('http://test.invalid/hook', '标题', '正文'), /HTTP 500/)
+  await assert.rejects(postReportText('http://test.invalid/hook', '正文'), /HTTP 500/)
 })
 
 async function flush() { for (let i = 0; i < 16; ++i) await Promise.resolve() }

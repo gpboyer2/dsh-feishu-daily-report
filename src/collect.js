@@ -4,6 +4,8 @@ import { errorDiagnostic } from '../utils/error.js'
 import { git } from '../utils/process.js'
 import { zonedIso, zonedTimestamp } from '../utils/time.js'
 import { businessDate, scheduleTimezone } from './schedule.js'
+import { readIdentities, readRepoIdentity } from './identity.js'
+import { escapeRegExp } from '../utils/string.js'
 
 export function parseGitLog(raw) {
   return raw.split('\x1e').map((block) => block.trim()).filter(Boolean).map((block) => {
@@ -27,6 +29,10 @@ export function collectRepositories(config, { date, since, until } = {}) {
   const from = since ?? range.since
   const to = until ?? range.until
   const result = { date: day, since: from, until: to, timezone: range.timezone, repositories: [] }
+  const identities = readIdentities(config)
+  const authorFilters = []
+  for (const name of identities.names) authorFilters.push(`^${escapeRegExp(name)} <`)
+  for (const email of identities.emails) authorFilters.push(`<${escapeRegExp(email)}>$`)
   for (const repoPath of config.repositories || []) {
     const entry = { name: path.basename(repoPath), path: repoPath, author: null, branch: null, commits: [], error: null }
     if (!fs.existsSync(repoPath) || !fs.existsSync(path.join(repoPath, '.git'))) {
@@ -34,18 +40,21 @@ export function collectRepositories(config, { date, since, until } = {}) {
       result.repositories.push(entry)
       continue
     }
+    const identity = readRepoIdentity(repoPath)
+    entry.author = [identity?.name, identity?.email].filter(Boolean).join('|') || null
+    if (authorFilters.length === 0) {
+      entry.error = '未读到 Git 作者配置（user.name / user.email）'
+      result.repositories.push(entry)
+      continue
+    }
     try {
-      entry.author = git(repoPath, ['config', 'user.name'])
       entry.branch = git(repoPath, ['rev-parse', '--abbrev-ref', 'HEAD'])
-      const authors = (config.authors || []).filter(Boolean)
-      const authorFilters = authors.length ? authors : [entry.author].filter(Boolean)
       const args = [
-        'log', ...authorFilters.map((name) => `--author=${name}`), `--since=${from}`,
+        'log', ...authorFilters.map((pattern) => `--author=${pattern}`), `--since=${from}`,
         // 归属口径是提交时间：过滤与显示同一时间，改写提交时间后按新时间计入。
         '--date=format:%Y-%m-%d %H:%M', '--pretty=format:%H%x1f%cd%x1f%s%x1e',
       ]
       if (to) args.push(`--until=${to}`)
-      entry.author = authorFilters.join('|')
       // 提交时间按业务时区显示，与 --since/--until 的区间同一口径。
       entry.commits = parseGitLog(git(repoPath, args, { env: { TZ: range.timezone } }))
     } catch (error) {
