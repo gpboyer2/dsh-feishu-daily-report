@@ -5,7 +5,7 @@ import { git } from '../utils/process.js'
 import { zonedIso, zonedTimestamp } from '../utils/time.js'
 import { businessDate, scheduleTimezone } from './schedule.js'
 import { readIdentities, readRepoIdentity } from './identity.js'
-import { escapeRegExp } from '../utils/string.js'
+import { escapeRegExp, shortName } from '../utils/string.js'
 
 export function parseGitLog(raw) {
   return raw.split('\x1e').map((block) => block.trim()).filter(Boolean).map((block) => {
@@ -34,7 +34,7 @@ export function collectRepositories(config, { date, since, until } = {}) {
   for (const name of identities.names) authorFilters.push(`^${escapeRegExp(name)} <`)
   for (const email of identities.emails) authorFilters.push(`<${escapeRegExp(email)}>$`)
   for (const repoPath of config.repositories || []) {
-    const entry = { name: path.basename(repoPath), path: repoPath, author: null, branch: null, commits: [], error: null }
+    const entry = { name: shortName(repoPath), path: repoPath, author: null, branch: null, commits: [], error: null }
     if (!fs.existsSync(repoPath) || !fs.existsSync(path.join(repoPath, '.git'))) {
       entry.error = '目录不存在或不是 Git 仓库'
       result.repositories.push(entry)

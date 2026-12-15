@@ -1,7 +1,7 @@
-import { toggleItem } from '../../utils/array.js'
+import { removeItem, toggleItem } from '../../utils/array.js'
 import { api } from './api.js'
 import { configBody, formatPreview } from './model.js'
-import { hasText } from '../../utils/string.js'
+import { hasText, shortName } from '../../utils/string.js'
 import { createUseAction, createUseAutoSizeTextarea, createUseDatedValue } from '../../utils/react.js'
 import { createUseReportState } from './state.js'
 import { createFields } from './components.js'
@@ -43,8 +43,14 @@ export function createComponents(React, options = {}) {
       })
     }
 
+    // 所有配置写入共用一条保存路径：先更新本地配置，再落盘并刷新权威状态。
+    function persistConfig(next, message) {
+      patch({ repositories: next })
+      return mutate('save', '/config', configBody({ ...data, repositories: next }), message, { config: true })
+    }
+
     function save() {
-      return mutate('save', '/config', configBody(data), '配置已保存', { config: true })
+      return persistConfig(data.repositories, '配置已保存')
     }
 
     function pickRepo() {
@@ -57,10 +63,18 @@ export function createComponents(React, options = {}) {
         : data.repositories.includes(picked) ? '这个目录已经在列表里了：' + picked : '',
       '正在打开目录选择…').then((picked) => {
         if (!picked || data.repositories.includes(picked)) return null
-        const next = data.repositories.concat([picked])
-        patch({ repositories: next })
-        return mutate('save', '/config', configBody({ ...data, repositories: next }), '已添加并保存：' + picked, { config: true })
+        return persistConfig(data.repositories.concat([picked]), '已添加并保存：' + picked)
       })
+    }
+
+    // 来源变更即落盘：取消勾选与移除都走同一条保存路径，重开弹窗不会读回旧配置。
+    function toggleRepo(repo) {
+      const next = toggleItem(data.repositories, repo)
+      const verb = next.includes(repo) ? '已勾选并保存' : '已取消并保存'
+      return persistConfig(next, verb + '：' + shortName(repo))
+    }
+    function removeRepo(repo) {
+      return persistConfig(removeItem(data.repositories, repo), '已移除并保存：' + shortName(repo))
     }
 
     function showPreview(result) {
@@ -129,7 +143,7 @@ export function createComponents(React, options = {}) {
         h('div', { className: 'fdr-sep' }),
         h(RepositoryFields, {
           repositories: data.repositories, candidates: data.defaultRepositories, onPick: pickRepo, picking: busy === 'pick', disabled: blocked,
-          onToggle: (repo) => patch({ repositories: toggleItem(data.repositories, repo) }),
+          onToggle: toggleRepo, onRemove: removeRepo,
         }),
         h('div', { className: 'fdr-sep' }),
         h(ScheduleFields, { data, disabled: blocked, onChange: (next) => patch({ schedule: { ...data.schedule, ...next } }) }),

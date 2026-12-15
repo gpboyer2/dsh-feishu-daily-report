@@ -6,6 +6,9 @@
   function mergeUnique(items, extra) {
     return [.../* @__PURE__ */ new Set([...items, ...extra])];
   }
+  function removeItem(items, item) {
+    return items.filter((value) => value !== item);
+  }
   function firstValid(values, check, fallback) {
     for (const value of values) {
       if (value === void 0 || value === null) continue;
@@ -250,6 +253,10 @@
   function hasText(value) {
     return typeof value === "string" && value.trim().length > 0;
   }
+  function shortName(text) {
+    const parts = String(text ?? "").split(/[\\/]/).filter(Boolean);
+    return parts.length ? parts[parts.length - 1] : "";
+  }
 
   // utils/dom.js
   function resizeTextarea(element) {
@@ -474,18 +481,31 @@
         onClick: props.onClick
       }, props.children);
     }
-    function RepositoryFields({ repositories, candidates, onToggle, onPick, picking, disabled }) {
+    function RepositoryFields({ repositories, candidates, onToggle, onRemove, onPick, picking, disabled }) {
       return h(
         React.Fragment,
         null,
         h("div", { className: "fdr-label" }, "日报来源", h("span", { className: "fdr-hint" }, "只统计你本人的提交")),
         h("div", { className: "fdr-repos" }, mergeUnique(candidates, repositories).map((repo) => {
           const on = repositories.includes(repo);
+          const name = shortName(repo);
           return h(
-            "label",
+            "div",
             { key: repo, className: "fdr-chip " + (on ? "fdr-chip-on" : "") },
-            h("input", { type: "checkbox", checked: on, disabled, onChange: () => onToggle(repo) }),
-            repo.split("/").pop()
+            h(
+              "label",
+              { className: "fdr-chip-label" },
+              h("input", { type: "checkbox", checked: on, disabled, onChange: () => onToggle(repo) }),
+              name
+            ),
+            h("button", {
+              type: "button",
+              className: "fdr-chip-remove",
+              "aria-label": "移除来源 " + name,
+              title: "移除来源",
+              disabled,
+              onClick: () => onRemove(repo)
+            }, "×")
           );
         })),
         h(
@@ -599,8 +619,12 @@
           await refresh();
         });
       }
+      function persistConfig(next, message) {
+        patch({ repositories: next });
+        return mutate("save", "/config", configBody({ ...data, repositories: next }), message, { config: true });
+      }
       function save() {
-        return mutate("save", "/config", configBody(data), "配置已保存", { config: true });
+        return persistConfig(data.repositories, "配置已保存");
       }
       function pickRepo() {
         if (!pickDirectory) {
@@ -614,10 +638,16 @@
           "正在打开目录选择…"
         ).then((picked) => {
           if (!picked || data.repositories.includes(picked)) return null;
-          const next = data.repositories.concat([picked]);
-          patch({ repositories: next });
-          return mutate("save", "/config", configBody({ ...data, repositories: next }), "已添加并保存：" + picked, { config: true });
+          return persistConfig(data.repositories.concat([picked]), "已添加并保存：" + picked);
         });
+      }
+      function toggleRepo(repo) {
+        const next = toggleItem(data.repositories, repo);
+        const verb = next.includes(repo) ? "已勾选并保存" : "已取消并保存";
+        return persistConfig(next, verb + "：" + shortName(repo));
+      }
+      function removeRepo(repo) {
+        return persistConfig(removeItem(data.repositories, repo), "已移除并保存：" + shortName(repo));
       }
       function showPreview(result) {
         preview.set(formatPreview(result), result.date ?? null);
@@ -708,7 +738,8 @@
             onPick: pickRepo,
             picking: busy === "pick",
             disabled: blocked,
-            onToggle: (repo) => patch({ repositories: toggleItem(data.repositories, repo) })
+            onToggle: toggleRepo,
+            onRemove: removeRepo
           }),
           h("div", { className: "fdr-sep" }),
           h(ScheduleFields, { data, disabled: blocked, onChange: (next) => patch({ schedule: { ...data.schedule, ...next } }) }),
@@ -758,8 +789,12 @@
     ".fdr-input:focus,.fdr-textarea:focus{border-color:var(--dsw-alias-brand-primary,#2f7cf6);}",
     ".fdr-sep{height:1px;background:var(--dsw-alias-border-l1);}",
     ".fdr-repos{display:flex;flex-wrap:wrap;gap:6px;}",
-    ".fdr-chip{display:inline-flex;align-items:center;gap:5px;border:1px solid var(--dsw-alias-border-l1);border-radius:7px;padding:5px 8px;font-size:11.5px;cursor:pointer;background:var(--dsw-alias-bg-base);white-space:nowrap;}",
+    ".fdr-chip{display:inline-flex;align-items:center;gap:5px;border:1px solid var(--dsw-alias-border-l1);border-radius:7px;padding:5px 8px;font-size:11.5px;background:var(--dsw-alias-bg-base);white-space:nowrap;}",
+    ".fdr-chip-label{display:inline-flex;align-items:center;gap:5px;cursor:pointer;}",
     ".fdr-chip input{width:13px;height:13px;margin:0;accent-color:#2f7cf6;cursor:pointer;}",
+    ".fdr-chip-remove{border:0;background:transparent;color:var(--dsw-alias-label-secondary);font-size:14px;line-height:1;padding:0 0 0 2px;cursor:pointer;}",
+    ".fdr-chip-remove:hover{color:#d92d20;}",
+    ".fdr-chip-remove:disabled{opacity:.5;cursor:default;}",
     ".fdr-chip-on{border-color:#9dc3fa;background:rgba(47,124,246,.08);}",
     ".fdr-add{display:flex;gap:6px;margin-top:7px;}",
     ".fdr-add .fdr-input{flex:1;}",

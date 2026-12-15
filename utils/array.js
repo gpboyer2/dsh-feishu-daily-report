@@ -7,6 +7,11 @@ export function mergeUnique(items, extra) {
   return [...new Set([...items, ...extra])]
 }
 
+/** 按值移除且不改原数组；不在列表里时同样返回新数组。 */
+export function removeItem(items, item) {
+  return items.filter((value) => value !== item)
+}
+
 /** 依次取第一个通过校验的值，全都不合格就用兜底；空值与缺失直接跳过。 */
 export function firstValid(values, check, fallback) {
   for (const value of values) {

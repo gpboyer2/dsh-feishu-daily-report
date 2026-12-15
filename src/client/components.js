@@ -1,7 +1,7 @@
 import { formatTime, parseTime } from '../../utils/time.js'
 import { DEFAULT_DEADLINE, SCHEDULE_MODES } from '../schedule.js'
 import { mergeUnique } from '../../utils/array.js'
-import { hasText } from '../../utils/string.js'
+import { hasText, shortName } from '../../utils/string.js'
 
 const HOURS = Array.from({ length: 24 }, (_, index) => String(index).padStart(2, '0'))
 const MINUTES = Array.from({ length: 60 }, (_, index) => String(index).padStart(2, '0'))
@@ -25,13 +25,20 @@ export function createFields(React) {
     }, props.children)
   }
 
-  function RepositoryFields({ repositories, candidates, onToggle, onPick, picking, disabled }) {
+  function RepositoryFields({ repositories, candidates, onToggle, onRemove, onPick, picking, disabled }) {
     return h(React.Fragment, null,
       h('div', { className: 'fdr-label' }, '日报来源', h('span', { className: 'fdr-hint' }, '只统计你本人的提交')),
       h('div', { className: 'fdr-repos' }, mergeUnique(candidates, repositories).map((repo) => {
         const on = repositories.includes(repo)
-        return h('label', { key: repo, className: 'fdr-chip ' + (on ? 'fdr-chip-on' : '') },
-          h('input', { type: 'checkbox', checked: on, disabled, onChange: () => onToggle(repo) }), repo.split('/').pop()
+        const name = shortName(repo)
+        return h('div', { key: repo, className: 'fdr-chip ' + (on ? 'fdr-chip-on' : '') },
+          h('label', { className: 'fdr-chip-label' },
+            h('input', { type: 'checkbox', checked: on, disabled, onChange: () => onToggle(repo) }), name
+          ),
+          h('button', {
+            type: 'button', className: 'fdr-chip-remove', 'aria-label': '移除来源 ' + name,
+            title: '移除来源', disabled, onClick: () => onRemove(repo),
+          }, '×')
         )
       })),
       h('div', { className: 'fdr-add' },

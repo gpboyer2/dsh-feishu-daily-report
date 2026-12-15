@@ -12,11 +12,11 @@ import { dateInTimezone, atTime, formatTime, isBusinessDate, parseTime, validate
 import { errorMessage, errorDiagnostic } from '../utils/error.js'
 import { pickOwn } from '../utils/object.js'
 import { maskWebhook } from '../utils/mask.js'
-import { toggleItem, mergeUnique, firstValid } from '../utils/array.js'
+import { toggleItem, mergeUnique, firstValid, removeItem } from '../utils/array.js'
 import { resizeTextarea } from '../utils/dom.js'
 import { runJsonScript } from '../utils/process.js'
 import { sleep, sleepSync } from '../utils/async.js'
-import { escapeRegExp, stripLineIndent, hasText } from '../utils/string.js'
+import { escapeRegExp, stripLineIndent, hasText, shortName } from '../utils/string.js'
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'fdr-utils-'))
 test.after(() => fs.rmSync(tmp, { recursive: true, force: true }))
@@ -238,6 +238,8 @@ test('list helpers toggle and deduplicate without mutating inputs', () => {
   assert.deepEqual(toggleItem(items, 'one'), ['two'])
   assert.deepEqual(toggleItem(items, 'three'), ['one', 'two', 'three'])
   assert.deepEqual(mergeUnique(items, ['two', 'three', 'three']), ['one', 'two', 'three'])
+  assert.deepEqual(removeItem(items, 'one'), ['two'])
+  assert.deepEqual(removeItem(items, 'missing'), ['one', 'two'])
   assert.deepEqual(items, ['one', 'two'])
 })
 
@@ -284,6 +286,11 @@ test('文本工具按字面量转义、逐行顶格并对纯空白判无正文',
   assert.equal(new RegExp(`^${escapeRegExp('a.b')}$`).test('axb'), false)
   assert.equal(stripLineIndent('  第一行\n\t第二行\n'), '第一行\n第二行')
   assert.equal(stripLineIndent('  - 一\n  - 二'), '- 一\n- 二')
+  assert.equal(shortName('/Users/peng/Project/demo'), 'demo')
+  assert.equal(shortName('/Users/peng/Project/demo/'), 'demo')
+  assert.equal(shortName('https://example.test/a/b'), 'b')
+  assert.equal(shortName('demo'), 'demo')
+  assert.equal(shortName(''), '')
   assert.equal(hasText(' 日报正文 '), true)
   assert.equal(hasText(' \n '), false)
   assert.equal(hasText(null), false)
