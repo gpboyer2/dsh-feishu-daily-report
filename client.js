@@ -24,6 +24,21 @@
     return fallback;
   }
 
+  // utils/string.js
+  function hasText(value) {
+    return typeof value === "string" && value.trim().length > 0;
+  }
+  function shortName(text) {
+    const parts = String(text ?? "").split(/[\\/]/).filter(Boolean);
+    return parts.length ? parts[parts.length - 1] : "";
+  }
+  function truncateText(text, max) {
+    return String(text).slice(0, max);
+  }
+  function pad2(value) {
+    return String(value).padStart(2, "0");
+  }
+
   // utils/json.js
   function isJsonObject(value) {
     return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -42,7 +57,7 @@
     try {
       return text ? JSON.parse(text) : {};
     } catch {
-      return { raw: text.slice(0, rawLimit) };
+      return { raw: truncateText(text, rawLimit) };
     }
   }
 
@@ -260,15 +275,6 @@
     return result;
   }
 
-  // utils/string.js
-  function hasText(value) {
-    return typeof value === "string" && value.trim().length > 0;
-  }
-  function shortName(text) {
-    const parts = String(text ?? "").split(/[\\/]/).filter(Boolean);
-    return parts.length ? parts[parts.length - 1] : "";
-  }
-
   // utils/dom.js
   function resizeTextarea(element) {
     if (!element) return;
@@ -471,8 +477,8 @@
   }
 
   // src/client/components.js
-  var HOURS = Array.from({ length: 24 }, (_, index) => String(index).padStart(2, "0"));
-  var MINUTES = Array.from({ length: 60 }, (_, index) => String(index).padStart(2, "0"));
+  var HOURS = Array.from({ length: 24 }, (_, index) => pad2(index));
+  var MINUTES = Array.from({ length: 60 }, (_, index) => pad2(index));
   var MODE_LABELS = { daily: "每天", once: "指定一次" };
   function createFields(React) {
     const h = React.createElement;
@@ -535,8 +541,8 @@
       } catch {
         clock = parseTime(DEFAULT_DEADLINE);
       }
-      const hour = String(clock.hour).padStart(2, "0");
-      const minute = String(clock.minute).padStart(2, "0");
+      const hour = pad2(clock.hour);
+      const minute = pad2(clock.minute);
       const pick = (nextHour, nextMinute) => onChange({ deadline: `${nextHour}:${nextMinute}` });
       return h(
         "div",

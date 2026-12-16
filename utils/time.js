@@ -2,12 +2,13 @@
  * @file 时钟与时区工具：业务日期、时钟解析、时区校验、按指定时区换算绝对时刻。
  * 发送时刻与草稿提前量属于业务策略，不在这里。
  */
+import { pad2 } from './string.js'
+
 export const DEFAULT_TIMEZONE = 'Asia/Shanghai'
 
 export function dateInTimezone(timeZone = DEFAULT_TIMEZONE, from = Date.now()) {
   const parts = zonedParts(timeZone, from)
-  const pad = (value) => String(value).padStart(2, '0')
-  return `${parts.year}-${pad(parts.month)}-${pad(parts.day)}`
+  return `${parts.year}-${pad2(parts.month)}-${pad2(parts.day)}`
 }
 
 /** 仅解析 24 小时时钟，不计算日期；供表单、配置校验和调度共同使用。 */
@@ -93,8 +94,7 @@ export function zonedIso(ms, timeZone = DEFAULT_TIMEZONE) {
   const parts = zonedParts(timeZone, ms)
   const offset = offsetMs(timeZone, ms)
   const totalMinutes = Math.abs(offset) / 60000
-  const pad = (value) => String(value).padStart(2, '0')
   const sign = offset < 0 ? '-' : '+'
-  return `${parts.year}-${pad(parts.month)}-${pad(parts.day)}T${pad(parts.hour)}:${pad(parts.minute)}:${pad(parts.second)}`
-    + `${sign}${pad(Math.floor(totalMinutes / 60))}:${pad(totalMinutes % 60)}`
+  return `${parts.year}-${pad2(parts.month)}-${pad2(parts.day)}T${pad2(parts.hour)}:${pad2(parts.minute)}:${pad2(parts.second)}`
+    + `${sign}${pad2(Math.floor(totalMinutes / 60))}:${pad2(totalMinutes % 60)}`
 }

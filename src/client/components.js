@@ -1,10 +1,10 @@
 import { formatTime, parseTime } from '../../utils/time.js'
 import { DEFAULT_DEADLINE, SCHEDULE_MODES } from '../schedule.js'
 import { mergeUnique } from '../../utils/array.js'
-import { hasText, shortName } from '../../utils/string.js'
+import { hasText, pad2, shortName } from '../../utils/string.js'
 
-const HOURS = Array.from({ length: 24 }, (_, index) => String(index).padStart(2, '0'))
-const MINUTES = Array.from({ length: 60 }, (_, index) => String(index).padStart(2, '0'))
+const HOURS = Array.from({ length: 24 }, (_, index) => pad2(index))
+const MINUTES = Array.from({ length: 60 }, (_, index) => pad2(index))
 const MODE_LABELS = { daily: '每天', once: '指定一次' }
 
 /** 在工厂里绑定宿主 React；组件不持有业务状态，通过 props 组合。 */
@@ -52,8 +52,8 @@ export function createFields(React) {
     const current = String(schedule.deadline || DEFAULT_DEADLINE)
     let clock
     try { clock = parseTime(current) } catch { clock = parseTime(DEFAULT_DEADLINE) }
-    const hour = String(clock.hour).padStart(2, '0')
-    const minute = String(clock.minute).padStart(2, '0')
+    const hour = pad2(clock.hour)
+    const minute = pad2(clock.minute)
     const pick = (nextHour, nextMinute) => onChange({ deadline: `${nextHour}:${nextMinute}` })
     return h('div', { className: 'fdr-sched' },
       h('button', {

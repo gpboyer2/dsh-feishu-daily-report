@@ -1,4 +1,5 @@
 import { errorMessage } from '../utils/error.js'
+import { truncateText } from '../utils/string.js'
 import { atTime, shiftDate, zonedTimestamp } from '../utils/time.js'
 import { readHostConfig as readConfig, writeConfig } from './config.js'
 import { normalizeSchedule } from './schedule.js'
@@ -115,7 +116,7 @@ export function createScheduler(ctx) {
           changes.lastResult = 'review-started'
         }
       } catch (error) {
-        changes.lastResult = 'review-failed: ' + errorMessage(error).slice(0, 300)
+        changes.lastResult = 'review-failed: ' + truncateText(errorMessage(error), 300)
       }
       if (!currentVersion()) return
       // 不使用 await 前的完整 state，避免抹掉期间完成的发送标记。
@@ -143,7 +144,7 @@ export function createScheduler(ctx) {
           changes.lastResult = 'auto-generated'
         }
       } catch (error) {
-        changes.lastResult = 'auto-failed: ' + errorMessage(error).slice(0, 300)
+        changes.lastResult = 'auto-failed: ' + truncateText(errorMessage(error), 300)
       }
       if (!currentVersion()) return
       try {

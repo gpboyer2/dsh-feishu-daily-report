@@ -1,4 +1,4 @@
-/** 纯文本工具：转义、逐行顶格、非空判定、路径短名。不绑定业务字段或落盘路径。 */
+/** 纯文本工具：转义、逐行顶格、非空判定、路径短名、截断与补零。不绑定业务字段或落盘路径。 */
 
 /** 按字面量拼进正则前转义元字符。 */
 export function escapeRegExp(text) {
@@ -19,4 +19,14 @@ export function hasText(value) {
 export function shortName(text) {
   const parts = String(text ?? '').split(/[\\/]/).filter(Boolean)
   return parts.length ? parts[parts.length - 1] : ''
+}
+
+/** 按长度截断文本，只留前 max 个字符。 */
+export function truncateText(text, max) {
+  return String(text).slice(0, max)
+}
+
+/** 两位补零：日期时间格式化与时钟选项共用。 */
+export function pad2(value) {
+  return String(value).padStart(2, '0')
 }

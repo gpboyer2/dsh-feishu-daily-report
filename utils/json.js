@@ -1,4 +1,6 @@
 /** JSON 边界工具；宽容解析只用于诊断，不得作为操作成功的依据。 */
+import { truncateText } from './string.js'
+
 export function isJsonObject(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
@@ -15,5 +17,5 @@ export function stringifyJson(value) {
 }
 
 export function parseJsonResponse(text, rawLimit = 300) {
-  try { return text ? JSON.parse(text) : {} } catch { return { raw: text.slice(0, rawLimit) } }
+  try { return text ? JSON.parse(text) : {} } catch { return { raw: truncateText(text, rawLimit) } }
 }
