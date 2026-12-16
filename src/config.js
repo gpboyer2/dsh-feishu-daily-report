@@ -3,7 +3,7 @@ import path from 'node:path'
 import { readJson, writeJson, readTextIfExists, writeText } from '../utils/file.js'
 import { withFileLock, writeJsonLocked, LockLostError } from '../utils/lock.js'
 import { isJsonObject } from '../utils/json.js'
-import { mergeUnique } from '../utils/array.js'
+import { isStringArray, mergeUnique } from '../utils/array.js'
 import { pickOwn } from '../utils/object.js'
 import { parseSchedule } from './schedule.js'
 import { CONFIG_PATH, PLUGIN_DIR, PLUGIN_STATE_DIR } from './paths.js'
@@ -90,7 +90,7 @@ export function configPatch(body, current = readHostConfig()) {
     else patch.prompt = body.prompt
   }
   if (Object.hasOwn(body, 'repositories')) {
-    if (!Array.isArray(body.repositories) || body.repositories.some((item) => typeof item !== 'string')) throw new Error('repositories 必须是字符串数组')
+    if (!isStringArray(body.repositories)) throw new Error('repositories 必须是字符串数组')
     patch.repositories = mergeUnique([], body.repositories.map((item) => item.trim()).filter(Boolean))
   }
   if (Object.hasOwn(body, 'schedule')) {

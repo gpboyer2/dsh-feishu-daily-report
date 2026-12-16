@@ -12,6 +12,11 @@ export function removeItem(items, item) {
   return items.filter((value) => value !== item)
 }
 
+/** 字符串数组判定：数组且每一项都是字符串。 */
+export function isStringArray(value) {
+  return Array.isArray(value) && value.every((item) => typeof item === 'string')
+}
+
 /** 依次取第一个通过校验的值，全都不合格就用兜底；空值与缺失直接跳过。 */
 export function firstValid(values, check, fallback) {
   for (const value of values) {

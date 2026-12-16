@@ -9,6 +9,9 @@
   function removeItem(items, item) {
     return items.filter((value) => value !== item);
   }
+  function isStringArray(value) {
+    return Array.isArray(value) && value.every((item) => typeof item === "string");
+  }
   function firstValid(values, check, fallback) {
     for (const value of values) {
       if (value === void 0 || value === null) continue;
@@ -125,6 +128,14 @@
     return Object.fromEntries(keys.filter((key) => Object.hasOwn(source, key)).map((key) => [key, source[key]]));
   }
 
+  // utils/number.js
+  function isFiniteNumber(value) {
+    return typeof value === "number" && Number.isFinite(value);
+  }
+  function isFiniteNumberOrNull(value) {
+    return value === null || isFiniteNumber(value);
+  }
+
   // src/client/model.js
   function initialData() {
     return {
@@ -154,7 +165,7 @@
       if (Object.hasOwn(result, key)) assertResponseField(typeof result[key] === "boolean", key);
     }
     for (const key of ["nextRunAt", "deadlineAt", "lastRunAt"]) {
-      if (Object.hasOwn(result, key)) assertResponseField(result[key] === null || typeof result[key] === "number" && Number.isFinite(result[key]), key);
+      if (Object.hasOwn(result, key)) assertResponseField(isFiniteNumberOrNull(result[key]), key);
     }
     for (const key of ["webhookMasked", "sentDate", "lastResult"]) {
       if (Object.hasOwn(result, key)) assertResponseField(typeof result[key] === "string" || key !== "webhookMasked" && result[key] === null, key);
@@ -162,7 +173,7 @@
     if (Object.hasOwn(result, "webhook")) assertResponseField(typeof result.webhook === "string", "webhook");
     if (Object.hasOwn(result, "date")) assertResponseField(result.date === null || isBusinessDate(result.date), "date");
     if (Object.hasOwn(result, "defaultRepositories")) {
-      assertResponseField(Array.isArray(result.defaultRepositories) && result.defaultRepositories.every((item) => typeof item === "string"), "defaultRepositories");
+      assertResponseField(isStringArray(result.defaultRepositories), "defaultRepositories");
     }
     if (Object.hasOwn(result, "savedTimezone")) assertResponseField(typeof result.savedTimezone === "string", "savedTimezone");
     return result;
@@ -170,7 +181,7 @@
   function stateData(result) {
     validateRuntime(result);
     for (const key of ["repositories"]) {
-      assertResponseField(Array.isArray(result[key]) && result[key].every((item) => typeof item === "string"), key);
+      assertResponseField(isStringArray(result[key]), key);
     }
     assertResponseField(typeof result.prompt === "string", "prompt");
     assertResponseField(typeof result.webhookMasked === "string" && typeof result.webhookSet === "boolean", "webhook");

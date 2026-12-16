@@ -6,9 +6,10 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { randomBytes } from 'node:crypto'
 import { sleep } from '../utils/async.js'
-import { writeJson, PRIVATE_DIR_MODE } from '../utils/file.js'
+import { readJson, writeJson, PRIVATE_DIR_MODE } from '../utils/file.js'
 import { withFileLock } from '../utils/lock.js'
 import { isJsonObject } from '../utils/json.js'
+import { isFiniteNumber } from '../utils/number.js'
 import { PLUGIN_STATE_DIR } from './paths.js'
 
 const LOCK_PATH = path.join(PLUGIN_STATE_DIR, 'delivery.lock')
@@ -20,15 +21,14 @@ function pathFor(date) {
 }
 
 function read(date) {
-  let text
-  try { text = fs.readFileSync(pathFor(date), 'utf8') } catch (error) {
+  let value
+  try { value = readJson(pathFor(date)) } catch (error) {
     if (error.code === 'ENOENT') return null
+    if (error instanceof SyntaxError) throw new Error(`投递凭证损坏：${pathFor(date)}`)
     throw error
   }
-  let value
-  try { value = JSON.parse(text) } catch { throw new Error(`投递凭证损坏：${pathFor(date)}`) }
   if (!isJsonObject(value) || value.date !== date || !['pending', 'delivered'].includes(value.status)
-    || typeof value.token !== 'string' || !Number.isFinite(value.at)) {
+    || typeof value.token !== 'string' || !isFiniteNumber(value.at)) {
     throw new Error(`投递凭证损坏：${pathFor(date)}`)
   }
   return value

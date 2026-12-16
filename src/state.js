@@ -3,9 +3,10 @@
  */
 import fs from 'node:fs'
 import path from 'node:path'
-import { PRIVATE_DIR_MODE } from '../utils/file.js'
+import { PRIVATE_DIR_MODE, readJson } from '../utils/file.js'
 import { writeJsonLocked } from '../utils/lock.js'
 import { isJsonObject } from '../utils/json.js'
+import { isFiniteNumberOrNull } from '../utils/number.js'
 import { isBusinessDate } from '../utils/time.js'
 import { STATE_PATH, PLUGIN_STATE_DIR } from './paths.js'
 import { deliveredOn } from './delivery.js'
@@ -17,26 +18,24 @@ const DEFAULTS = {
   lastSessionId: null, sentDate: null, sentAt: null,
 }
 
-const isStamp = (value) => value === null || (typeof value === 'number' && Number.isFinite(value))
 const isText = (value) => value === null || typeof value === 'string'
 
 /** 字段形状：类型不对就是损坏，不能让 sentDate 恒假导致当天重复发送。 */
 const SHAPE = {
-  nextRunAt: isStamp, deadlineAt: isStamp, lastRunAt: isStamp, sentAt: isStamp,
+  nextRunAt: isFiniteNumberOrNull, deadlineAt: isFiniteNumberOrNull, lastRunAt: isFiniteNumberOrNull, sentAt: isFiniteNumberOrNull,
   lastResult: isText, lastSessionId: isText,
   sentDate: (value) => value === null || isBusinessDate(value),
 }
 
 /** 区分「还没有状态文件」与「状态文件坏了」：前者给默认值，后者必须让调用方失败。 */
 export function readState() {
-  let raw
+  let state
   try {
-    raw = fs.readFileSync(STATE_PATH, 'utf8')
+    state = readJson(STATE_PATH)
   } catch (error) {
     if (error.code === 'ENOENT') return { ...DEFAULTS }
     throw error
   }
-  const state = JSON.parse(raw)
   if (!isJsonObject(state)) throw new Error(`状态文件不是 JSON 对象：${STATE_PATH}`)
   for (const [key, valid] of Object.entries(SHAPE)) {
     if (Object.hasOwn(state, key) && !valid(state[key])) throw new Error(`状态文件字段 ${key} 格式不对：${STATE_PATH}`)

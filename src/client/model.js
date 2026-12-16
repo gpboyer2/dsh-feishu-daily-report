@@ -3,6 +3,8 @@ import { isBusinessDate, parseTime, validateTimezone } from '../../utils/time.js
 import { normalizeSchedule, SCHEDULE_MODES } from '../schedule.js'
 import { pickOwn } from '../../utils/object.js'
 import { assertResponseField as assertField } from '../../utils/http.js'
+import { isFiniteNumberOrNull } from '../../utils/number.js'
+import { isStringArray } from '../../utils/array.js'
 
 export function initialData() {
   return {
@@ -25,7 +27,7 @@ export function validateRuntime(result) {
     if (Object.hasOwn(result, key)) assertField(typeof result[key] === 'boolean', key)
   }
   for (const key of ['nextRunAt', 'deadlineAt', 'lastRunAt']) {
-    if (Object.hasOwn(result, key)) assertField(result[key] === null || (typeof result[key] === 'number' && Number.isFinite(result[key])), key)
+    if (Object.hasOwn(result, key)) assertField(isFiniteNumberOrNull(result[key]), key)
   }
   for (const key of ['webhookMasked', 'sentDate', 'lastResult']) {
     if (Object.hasOwn(result, key)) assertField(typeof result[key] === 'string' || (key !== 'webhookMasked' && result[key] === null), key)
@@ -34,7 +36,7 @@ export function validateRuntime(result) {
   // 日期未知（老服务端或回执未带）不算格式错误：页面照常可用，只禁用草稿与预览的写入动作。
   if (Object.hasOwn(result, 'date')) assertField(result.date === null || isBusinessDate(result.date), 'date')
   if (Object.hasOwn(result, 'defaultRepositories')) {
-    assertField(Array.isArray(result.defaultRepositories) && result.defaultRepositories.every((item) => typeof item === 'string'), 'defaultRepositories')
+    assertField(isStringArray(result.defaultRepositories), 'defaultRepositories')
   }
   if (Object.hasOwn(result, 'savedTimezone')) assertField(typeof result.savedTimezone === 'string', 'savedTimezone')
   return result
@@ -43,7 +45,7 @@ export function validateRuntime(result) {
 export function stateData(result) {
   validateRuntime(result)
   for (const key of ['repositories']) {
-    assertField(Array.isArray(result[key]) && result[key].every((item) => typeof item === 'string'), key)
+    assertField(isStringArray(result[key]), key)
   }
   assertField(typeof result.prompt === 'string', 'prompt')
   assertField(typeof result.webhookMasked === 'string' && typeof result.webhookSet === 'boolean', 'webhook')
