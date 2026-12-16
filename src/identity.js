@@ -2,9 +2,14 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { git } from '../utils/process.js'
 
+/** 目录存在且带 .git 才算 Git 仓库。 */
+export function isGitRepo(repoPath) {
+  return fs.existsSync(repoPath) && fs.existsSync(path.join(repoPath, '.git'))
+}
+
 /** 读取单个仓库当前生效的 Git 身份；仓库不存在或不是仓库返回 null。 */
 export function readRepoIdentity(repoPath) {
-  if (!fs.existsSync(repoPath) || !fs.existsSync(path.join(repoPath, '.git'))) return null
+  if (!isGitRepo(repoPath)) return null
   const read = (key) => {
     try { return git(repoPath, ['config', key]) } catch { return '' }
   }

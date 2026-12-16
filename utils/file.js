@@ -22,14 +22,14 @@ export function readJson(file, fallback) {
   }
 }
 
-/** 清掉同目录下崩溃残留的临时文件。 */
-function sweepStaleTemps(dir, base) {
+/** 清掉目录里过期的残留文件：前后缀框定归属，超龄才删。 */
+export function sweepStaleFiles(dir, { prefix, suffix, staleMs }) {
   try {
     for (const name of fs.readdirSync(dir)) {
-      if (!name.startsWith(`.${base}.`) || !name.endsWith('.tmp')) continue
+      if (!name.startsWith(prefix) || !name.endsWith(suffix)) continue
       const file = path.join(dir, name)
       try {
-        if (Date.now() - fs.statSync(file).mtimeMs > TEMP_STALE_MS) fs.unlinkSync(file)
+        if (Date.now() - fs.statSync(file).mtimeMs > staleMs) fs.unlinkSync(file)
       } catch { /* 已被别的进程清掉 */ }
     }
   } catch { /* 目录读不了就不清 */ }
@@ -40,7 +40,7 @@ export function writeFileAtomic(file, text, { directoryMode, fileMode = PRIVATE_
   const dir = path.dirname(file)
   const base = path.basename(file)
   fs.mkdirSync(dir, { recursive: true, mode: directoryMode })
-  sweepStaleTemps(dir, base)
+  sweepStaleFiles(dir, { prefix: `.${base}.`, suffix: '.tmp', staleMs: TEMP_STALE_MS })
   const temp = path.join(dir, `.${base}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`)
   try {
     const handle = fs.openSync(temp, 'w', fileMode)

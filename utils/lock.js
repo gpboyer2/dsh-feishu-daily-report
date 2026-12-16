@@ -6,7 +6,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { randomBytes } from 'node:crypto'
 import { sleep, sleepSync } from './async.js'
-import { PRIVATE_DIR_MODE, PRIVATE_FILE_MODE, writeJson } from './file.js'
+import { PRIVATE_DIR_MODE, PRIVATE_FILE_MODE, sweepStaleFiles, writeJson } from './file.js'
 import { isJsonObject } from './json.js'
 
 /** 接管仲裁目录的保鲜期：接管者只做几次系统调用，超过这个时长就是崩溃残留。 */
@@ -76,21 +76,6 @@ function isAbandoned(lock, staleMs) {
   const expired = Date.now() - lock.mtimeMs > staleMs
   if (!lock.owner || !Number.isInteger(lock.owner.pid) || lock.owner.pid <= 0) return expired
   return pidAlive(lock.owner.pid) ? expired : true
-}
-
-/** 清掉同目录下崩溃残留的抢锁临时文件。 */
-function sweepStaleClaims(lockPath) {
-  const dir = path.dirname(lockPath)
-  const prefix = `${path.basename(lockPath)}.`
-  try {
-    for (const name of fs.readdirSync(dir)) {
-      if (!name.startsWith(prefix) || !name.endsWith('.new')) continue
-      const file = path.join(dir, name)
-      try {
-        if (Date.now() - fs.statSync(file).mtimeMs > CLAIM_STALE_MS) fs.unlinkSync(file)
-      } catch { /* 已被别的进程清掉 */ }
-    }
-  } catch { /* 目录读不了就不清 */ }
 }
 
 /** 备好带内容的抢锁文件：锁一出现就是完整的，不会出现「空锁」窗口。 */
@@ -191,7 +176,9 @@ function renewLease(lockPath, token) {
 
 function prepare(lockPath) {
   fs.mkdirSync(path.dirname(lockPath), { recursive: true, mode: PRIVATE_DIR_MODE })
-  sweepStaleClaims(lockPath)
+  sweepStaleFiles(path.dirname(lockPath), {
+    prefix: `${path.basename(lockPath)}.`, suffix: '.new', staleMs: CLAIM_STALE_MS,
+  })
 }
 
 /**
