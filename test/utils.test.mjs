@@ -6,17 +6,18 @@ import path from 'node:path'
 import { Readable } from 'node:stream'
 import { arg, emit, readStdin } from '../utils/cli.js'
 import { stringifyJson, parseJsonResponse } from '../utils/json.js'
-import { readJson, writeJson, readTextIfExists, writeText } from '../utils/file.js'
+import { readJson, writeJson, readTextIfExists, writeText, sweepStaleFiles } from '../utils/file.js'
 import { json, readBody, fetchJson, assertResponseField } from '../utils/http.js'
 import { dateInTimezone, atTime, formatTime, isBusinessDate, parseTime, validateTimezone, zonedIso } from '../utils/time.js'
 import { errorMessage, errorDiagnostic } from '../utils/error.js'
 import { pickOwn } from '../utils/object.js'
+import { isFiniteNumber, isFiniteNumberOrNull } from '../utils/number.js'
 import { maskWebhook } from '../utils/mask.js'
-import { toggleItem, mergeUnique, firstValid, removeItem } from '../utils/array.js'
+import { toggleItem, mergeUnique, firstValid, removeItem, isStringArray } from '../utils/array.js'
 import { resizeTextarea } from '../utils/dom.js'
 import { runJsonScript } from '../utils/process.js'
 import { sleep, sleepSync } from '../utils/async.js'
-import { escapeRegExp, stripLineIndent, hasText, shortName } from '../utils/string.js'
+import { escapeRegExp, stripLineIndent, hasText, shortName, truncateText, pad2 } from '../utils/string.js'
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'fdr-utils-'))
 test.after(() => fs.rmSync(tmp, { recursive: true, force: true }))
@@ -241,6 +242,9 @@ test('list helpers toggle and deduplicate without mutating inputs', () => {
   assert.deepEqual(removeItem(items, 'one'), ['two'])
   assert.deepEqual(removeItem(items, 'missing'), ['one', 'two'])
   assert.deepEqual(items, ['one', 'two'])
+  assert.equal(isStringArray(['a', 'b']), true)
+  assert.equal(isStringArray(['a', 1]), false)
+  assert.equal(isStringArray('a'), false)
 })
 
 test('首个通过校验的候选由公共工具选出，坏值不遮蔽后面的合法值', () => {
@@ -295,4 +299,38 @@ test('文本工具按字面量转义、逐行顶格并对纯空白判无正文',
   assert.equal(hasText(' \n '), false)
   assert.equal(hasText(null), false)
   assert.equal(hasText(123), false)
+  assert.equal(truncateText('abcdef', 3), 'abc')
+  assert.equal(truncateText('abc', 10), 'abc')
+  assert.equal(truncateText(12345, 2), '12')
+  assert.equal(pad2(7), '07')
+  assert.equal(pad2(23), '23')
+})
+
+test('数字判定共用一份口径：NaN、无穷与字符串都不是有限数字', () => {
+  assert.equal(isFiniteNumber(1.5), true)
+  assert.equal(isFiniteNumber(0), true)
+  assert.equal(isFiniteNumber(NaN), false)
+  assert.equal(isFiniteNumber(Infinity), false)
+  assert.equal(isFiniteNumber('1'), false)
+  assert.equal(isFiniteNumberOrNull(null), true)
+  assert.equal(isFiniteNumberOrNull(0), true)
+  assert.equal(isFiniteNumberOrNull(undefined), false)
+})
+
+test('过期临时文件按前缀后缀与时长清理，未超龄或不匹配的不动', () => {
+  const dir = path.join(tmp, 'sweep')
+  fs.mkdirSync(dir, { recursive: true })
+  const stale = path.join(dir, '.x.tmp')
+  fs.writeFileSync(stale, 'stale')
+  const old = new Date(Date.now() - 60000)
+  fs.utimesSync(stale, old, old)
+  const freshFile = path.join(dir, '.x.fresh.tmp')
+  fs.writeFileSync(freshFile, 'fresh')
+  const other = path.join(dir, '.x.other')
+  fs.writeFileSync(other, 'other')
+  fs.utimesSync(other, old, old)
+  sweepStaleFiles(dir, { prefix: '.x.', suffix: '.tmp', staleMs: 1000 })
+  assert.equal(fs.existsSync(stale), false)
+  assert.equal(fs.existsSync(freshFile), true)
+  assert.equal(fs.existsSync(other), true)
 })
