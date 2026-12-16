@@ -83,6 +83,9 @@ Generic helpers live in focused `utils/` modules and never depend on report busi
 - `utils/object.js` copies allowlisted own fields, preserving null and falsy values; field lists remain in business modules.
 - `utils/time.js` parses clocks, validates timezones and business dates, and converts instants in a given zone; the send-time default and the draft lead stay in `src/schedule.js` and the scheduler.
 - `utils/array.js` toggles and deduplicates lists and picks the first candidate passing a check; business defaults stay with callers.
+- `utils/string.js` escapes regex literals, strips line indent, tests for text, takes path short names, truncates text and pads two-digit numbers; no business fields.
+- `utils/number.js` decides finite numbers and nullable finite numbers for shared cross-end validation.
+- `utils/file.js` owns atomic file and JSON writes, private permissions and stale temp-file sweeps.
 - `utils/http.js` owns JSON transport, combined cancellation/timeouts and response assertions; endpoint contracts remain in the client API.
 - `utils/react.js` shares action, textarea, dialog visibility, business-date invalidation and focus/interval refresh hooks with injected Host React; pages import it directly, with no re-export layer.
 - The page has one editable preview-draft area: existing content is shown directly, and sending or discarding is decided by the page and serialized through hooks.
