@@ -2,7 +2,7 @@
   "name": "dsh-feishu-daily-report",
   "version": "0.1.0",
   "description": "飞书日报机器人：配置 Webhook、提示词与 Git 仓库，定时或立即收集提交、组织日报并发送到飞书。",
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE",
   "meta": {
     "title": "飞书日报机器人",
     "description": "填一次 Webhook 和提示词，勾选仓库、选好时间，到点自动收集提交、组织日报并发到飞书。"

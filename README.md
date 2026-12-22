@@ -9,7 +9,7 @@
 ![JavaScript](https://img.shields.io/badge/JavaScript-ESM-F7DF1E?style=flat-square&logo=javascript&logoColor=black)
 ![Cordis](https://img.shields.io/badge/Cordis-plugin-FF6B6B?style=flat-square)
 ![tests](https://img.shields.io/badge/tests-automated-brightgreen?style=flat-square)
-![license](https://img.shields.io/badge/license-MIT-brightgreen?style=flat-square)
+![license](https://img.shields.io/badge/license-MITNC--1.0-red?style=flat-square)
 
 一个 DeepSeek Harness（DSH）插件。它把「挑几个 Git 仓库 → 收集你本人的提交 → 按提示词组织日报 → 发到飞书机器人」做成一条定时流水线。你只定发送时间；插件提前把草稿生成好给你看、允许直接改全文，到点自动发出去。
 
@@ -166,4 +166,4 @@ Webhook 是能往你群里发消息的凭据。仓库里只放 `config.example.j
 
 ## License
 
-MIT
+MITNC-1.0（MIT + NO CLAUDE）—— 见 [LICENSE](LICENSE)。

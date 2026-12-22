@@ -9,7 +9,7 @@
 ![JavaScript](https://img.shields.io/badge/JavaScript-ESM-F7DF1E?style=flat-square&logo=javascript&logoColor=black)
 ![Cordis](https://img.shields.io/badge/Cordis-plugin-FF6B6B?style=flat-square)
 ![tests](https://img.shields.io/badge/tests-automated-brightgreen?style=flat-square)
-![license](https://img.shields.io/badge/license-MIT-brightgreen?style=flat-square)
+![license](https://img.shields.io/badge/license-MITNC--1.0-red?style=flat-square)
 
 A DeepSeek Harness plugin that turns selected Git repositories into a daily report sent through a Feishu custom bot. You only set the send time; the plugin collects your own commits, prepares the draft ahead of time so you can review and edit it, and sends on time.
 
@@ -116,4 +116,4 @@ The webhook can post to your group. Only `config.example.json` (empty webhook) i
 
 ## License
 
-MIT
+MITNC-1.0 (MIT + NO CLAUDE) — see [LICENSE](LICENSE).
