@@ -1,6 +1,6 @@
 import { removeItem, toggleItem } from '../../utils/array.js'
 import { api } from './api.js'
-import { configBody, formatPreview } from './model.js'
+import { configBody, formatPreview, sendBlockedReason } from './model.js'
 import { hasText, shortName } from '../../utils/string.js'
 import { createUseAction, createUseAutoSizeTextarea, createUseDatedValue } from '../../utils/react.js'
 import { createUseReportState } from './state.js'
@@ -149,7 +149,10 @@ export function createComponents(React, options = {}) {
         h(ScheduleFields, { data, disabled: blocked, onChange: (next) => patch({ schedule: { ...data.schedule, ...next } }) }),
         h('div', { className: 'fdr-actions' },
           h(Button, { primary: true, disabled: blocked, onClick: save }, '保存配置'),
-          h(Button, { disabled: blocked || !connected, onClick: () => run('test', () => api('/test', { method: 'POST', body: {} }), '测试消息已发出') }, '测试 Webhook'),
+          h(Button, {
+            disabled: blocked, reason: connected ? '' : '请先保存机器人 Webhook 再测试', onBlocked: setStatus,
+            onClick: () => run('test', () => api('/test', { method: 'POST', body: {} }), '测试消息已发出'),
+          }, '测试 Webhook'),
           h(Button, { disabled: blocked, onClick: previewContent }, '预览发送内容')
         ),
         (error || status || notice || !loaded) ? h('div', {
@@ -159,7 +162,8 @@ export function createComponents(React, options = {}) {
         preview.value !== null ? h(PreviewDraftEditor, {
           text: preview.value, onChange: (text) => preview.set(text, preview.date),
           onSend: sendPreview, onDiscard: discardPreview,
-          disabled: blocked, sent, ready: Boolean(preview.date),
+          disabled: blocked, onBlocked: setStatus,
+          reason: sendBlockedReason({ sent, ready: Boolean(preview.date), text: preview.value }),
         }) : null
       )
     )

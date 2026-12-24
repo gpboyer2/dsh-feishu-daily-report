@@ -36,6 +36,7 @@ export const CSS = [
   '.fdr-actions{display:flex;gap:7px;flex-wrap:wrap;}',
   '.fdr-btn{appearance:none;-webkit-appearance:none;height:30px;padding:0 12px;border-radius:7px;font:inherit;font-size:12px;font-weight:500;cursor:pointer;border:1px solid transparent;white-space:nowrap;}',
   '.fdr-btn:disabled{opacity:.5;cursor:default;}',
+  '.fdr-btn[aria-disabled="true"]{opacity:.5;cursor:not-allowed;}',
   '.fdr-btn-primary{background:#2f7cf6;color:#fff;-webkit-text-fill-color:#fff;border-color:#2f7cf6;}',
   '.fdr-btn-ghost{background:var(--dsw-alias-bg-base);border-color:var(--dsw-alias-border-l1);color:var(--dsw-alias-label-primary);-webkit-text-fill-color:var(--dsw-alias-label-primary);}',
   '.fdr-status{font-size:11.5px;line-height:1.5;color:var(--dsw-alias-label-secondary);min-height:17px;}',

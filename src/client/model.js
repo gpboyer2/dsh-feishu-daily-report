@@ -5,6 +5,8 @@ import { pickOwn } from '../../utils/object.js'
 import { assertResponseField as assertField } from '../../utils/http.js'
 import { isFiniteNumberOrNull } from '../../utils/number.js'
 import { isStringArray } from '../../utils/array.js'
+import { firstBlockedReason } from '../../utils/action.js'
+import { hasText } from '../../utils/string.js'
 
 export function initialData() {
   return {
@@ -77,6 +79,15 @@ export function stateData(result) {
 export function configBody(data) {
   const { webhook, prompt, repositories, schedule } = data
   return { webhook, prompt, repositories, schedule }
+}
+
+/** 发送前提按「已发 → 未生成草稿 → 内容为空」判定，返回首个阻断原因；空串表示可以发送。 */
+export function sendBlockedReason({ sent, ready, text }) {
+  return firstBlockedReason([
+    [sent, '今日日报已经发送，不能重复发送'],
+    [!ready, '请先点「预览发送内容」生成草稿，再发送'],
+    [!hasText(text), '日报内容为空，不能发送'],
+  ])
 }
 
 /** 预览只放日报正文：提交条数是给开发者看的，不进汇报内容。 */

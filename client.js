@@ -151,6 +151,20 @@
     return value === null || isFiniteNumber(value);
   }
 
+  // utils/action.js
+  function firstBlockedReason(rules) {
+    for (const [blocked, reason] of rules) if (blocked) return reason || "";
+    return "";
+  }
+  function actionButtonProps({ disabled, reason, onClick, onBlocked } = {}) {
+    const blocked = !disabled && Boolean(reason);
+    return {
+      disabled: Boolean(disabled),
+      "aria-disabled": disabled || blocked ? "true" : void 0,
+      onClick: disabled ? void 0 : blocked ? () => onBlocked && onBlocked(reason) : onClick
+    };
+  }
+
   // src/client/model.js
   function initialData() {
     return {
@@ -237,6 +251,13 @@
   function configBody(data) {
     const { webhook, prompt, repositories, schedule } = data;
     return { webhook, prompt, repositories, schedule };
+  }
+  function sendBlockedReason({ sent, ready, text }) {
+    return firstBlockedReason([
+      [sent, "今日日报已经发送，不能重复发送"],
+      [!ready, "请先点「预览发送内容」生成草稿，再发送"],
+      [!hasText(text), "日报内容为空，不能发送"]
+    ]);
   }
   function formatPreview(result) {
     return (result.text || "").trim();
@@ -490,13 +511,12 @@
         props.children
       );
     }
-    function Button(props) {
+    function Button({ primary, disabled, reason, onClick, onBlocked, children }) {
       return h("button", {
         type: "button",
-        className: "fdr-btn " + (props.primary ? "fdr-btn-primary" : "fdr-btn-ghost"),
-        disabled: props.disabled,
-        onClick: props.onClick
-      }, props.children);
+        className: "fdr-btn " + (primary ? "fdr-btn-primary" : "fdr-btn-ghost"),
+        ...actionButtonProps({ disabled, reason, onClick, onBlocked })
+      }, children);
     }
     function RepositoryFields({ repositories, candidates, onToggle, onRemove, onPick, picking, disabled }) {
       return h(
@@ -586,7 +606,7 @@
         )
       );
     }
-    function PreviewDraftEditor({ text, onChange, onSend, onDiscard, disabled, sent, ready }) {
+    function PreviewDraftEditor({ text, onChange, onSend, onDiscard, onBlocked, disabled, reason }) {
       return h(
         "div",
         { className: "fdr-draft" },
@@ -595,7 +615,7 @@
         h(
           "div",
           { className: "fdr-actions" },
-          h(Button, { primary: true, disabled: disabled || sent || !ready || !hasText(text), onClick: onSend }, "发送这份日报"),
+          h(Button, { primary: true, disabled, reason, onBlocked, onClick: onSend }, "发送这份日报"),
           h(Button, { disabled, onClick: onDiscard }, "弃用这份草稿")
         )
       );
@@ -764,7 +784,12 @@
             "div",
             { className: "fdr-actions" },
             h(Button, { primary: true, disabled: blocked, onClick: save }, "保存配置"),
-            h(Button, { disabled: blocked || !connected, onClick: () => run("test", () => api("/test", { method: "POST", body: {} }), "测试消息已发出") }, "测试 Webhook"),
+            h(Button, {
+              disabled: blocked,
+              reason: connected ? "" : "请先保存机器人 Webhook 再测试",
+              onBlocked: setStatus,
+              onClick: () => run("test", () => api("/test", { method: "POST", body: {} }), "测试消息已发出")
+            }, "测试 Webhook"),
             h(Button, { disabled: blocked, onClick: previewContent }, "预览发送内容")
           ),
           error || status || notice || !loaded ? h("div", {
@@ -778,8 +803,8 @@
             onSend: sendPreview,
             onDiscard: discardPreview,
             disabled: blocked,
-            sent,
-            ready: Boolean(preview.date)
+            onBlocked: setStatus,
+            reason: sendBlockedReason({ sent, ready: Boolean(preview.date), text: preview.value })
           }) : null
         )
       );
@@ -826,6 +851,7 @@
     ".fdr-actions{display:flex;gap:7px;flex-wrap:wrap;}",
     ".fdr-btn{appearance:none;-webkit-appearance:none;height:30px;padding:0 12px;border-radius:7px;font:inherit;font-size:12px;font-weight:500;cursor:pointer;border:1px solid transparent;white-space:nowrap;}",
     ".fdr-btn:disabled{opacity:.5;cursor:default;}",
+    '.fdr-btn[aria-disabled="true"]{opacity:.5;cursor:not-allowed;}',
     ".fdr-btn-primary{background:#2f7cf6;color:#fff;-webkit-text-fill-color:#fff;border-color:#2f7cf6;}",
     ".fdr-btn-ghost{background:var(--dsw-alias-bg-base);border-color:var(--dsw-alias-border-l1);color:var(--dsw-alias-label-primary);-webkit-text-fill-color:var(--dsw-alias-label-primary);}",
     ".fdr-status{font-size:11.5px;line-height:1.5;color:var(--dsw-alias-label-secondary);min-height:17px;}",

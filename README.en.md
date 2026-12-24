@@ -77,7 +77,7 @@ test/                 utilities, modules, client and Host; localhost webhook moc
 
 ### Module boundaries
 
-Generic helpers live in focused `utils/` modules and never depend on report business modules. Browser code imports only browser-safe utilities; Node file/CLI/process helpers stay in the Host and scripts. Stateless UI components receive data and callbacks through props, while hooks share feedback, textarea sizing, dialog visibility, business-date invalidation and focus/interval refresh. The Host entry keeps its existing public exports.
+Generic helpers live in focused `utils/` modules and never depend on report business modules. Browser code imports only browser-safe utilities; Node file/CLI/process helpers stay in the Host and scripts. Stateless UI components receive data and callbacks through props; the page computes blocked reasons for sending and testing, and the shared button distinguishes native disabling from a clickable `aria-disabled` explanation. Hooks share feedback, textarea sizing, dialog visibility, business-date invalidation and focus/interval refresh. The Host entry keeps its existing public exports.
 
 - `utils/error.js` extracts messages and subprocess diagnostics; business prefixes and truncation stay with callers.
 - `utils/object.js` copies allowlisted own fields, preserving null and falsy values; field lists remain in business modules.

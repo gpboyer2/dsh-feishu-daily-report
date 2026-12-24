@@ -84,7 +84,12 @@ test('保存 → 预览 → 编辑 → 发送 → 刷新状态 → 已发后测�
   assert.equal(received[0].content.text, '编辑后的日报正文')
   assert.equal(readState().sentDate, today(readHostConfig()))
   assert.match(container.querySelector('.fdr-next').textContent, /今日已发/)
-  assert.equal(button('发送这份日报').disabled, true)
+  const sendAgain = button('发送这份日报')
+  assert.equal(sendAgain.disabled, false, '已发送按钮仍可点击，点了给提示')
+  assert.equal(sendAgain.getAttribute('aria-disabled'), 'true')
+  await user.click(sendAgain)
+  await waitFor(() => assert.match(screen.getByRole('status').textContent, /今日日报已经发送，不能重复发送/))
+  assert.equal(received.length, 1, '点击禁用提示不能再投递')
   const mark = readState().sentDate
   await user.click(button('测试 Webhook'))
   await waitFor(() => assert.match(screen.getByRole('status').textContent, /测试消息已发出/), { timeout: 10000 })

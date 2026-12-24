@@ -1,7 +1,8 @@
 import { formatTime, parseTime } from '../../utils/time.js'
 import { DEFAULT_DEADLINE, SCHEDULE_MODES } from '../schedule.js'
 import { mergeUnique } from '../../utils/array.js'
-import { hasText, pad2, shortName } from '../../utils/string.js'
+import { actionButtonProps } from '../../utils/action.js'
+import { pad2, shortName } from '../../utils/string.js'
 
 const HOURS = Array.from({ length: 24 }, (_, index) => pad2(index))
 const MINUTES = Array.from({ length: 60 }, (_, index) => pad2(index))
@@ -18,11 +19,12 @@ export function createFields(React) {
     )
   }
 
-  function Button(props) {
+  /** 按钮：系统忙碌用 disabled 真禁用；reason 为业务阻断原因，点击时把原因交给 onBlocked。 */
+  function Button({ primary, disabled, reason, onClick, onBlocked, children }) {
     return h('button', {
-      type: 'button', className: 'fdr-btn ' + (props.primary ? 'fdr-btn-primary' : 'fdr-btn-ghost'),
-      disabled: props.disabled, onClick: props.onClick,
-    }, props.children)
+      type: 'button', className: 'fdr-btn ' + (primary ? 'fdr-btn-primary' : 'fdr-btn-ghost'),
+      ...actionButtonProps({ disabled, reason, onClick, onBlocked }),
+    }, children)
   }
 
   function RepositoryFields({ repositories, candidates, onToggle, onRemove, onPick, picking, disabled }) {
@@ -84,12 +86,12 @@ export function createFields(React) {
   }
 
   /** 预览草稿：一个可编辑文本框，发送或弃用，不再分预览与草稿。 */
-  function PreviewDraftEditor({ text, onChange, onSend, onDiscard, disabled, sent, ready }) {
+  function PreviewDraftEditor({ text, onChange, onSend, onDiscard, onBlocked, disabled, reason }) {
     return h('div', { className: 'fdr-draft' },
       h('div', { className: 'fdr-label' }, '预览草稿', h('span', { className: 'fdr-hint' }, '不满意可以直接改，改完点发送；不改就是这份发出去')),
       h('textarea', { className: 'fdr-textarea fdr-draft-text', 'aria-label': '预览草稿', value: text, disabled, onChange: (event) => onChange(event.target.value) }),
       h('div', { className: 'fdr-actions' },
-        h(Button, { primary: true, disabled: disabled || sent || !ready || !hasText(text), onClick: onSend }, '发送这份日报'),
+        h(Button, { primary: true, disabled, reason, onBlocked, onClick: onSend }, '发送这份日报'),
         h(Button, { disabled, onClick: onDiscard }, '弃用这份草稿')
       )
     )
