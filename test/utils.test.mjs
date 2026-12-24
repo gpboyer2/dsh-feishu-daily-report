@@ -14,6 +14,7 @@ import { pickOwn } from '../utils/object.js'
 import { isFiniteNumber, isFiniteNumberOrNull } from '../utils/number.js'
 import { maskWebhook } from '../utils/mask.js'
 import { toggleItem, mergeUnique, firstValid, removeItem, isStringArray } from '../utils/array.js'
+import { firstBlockedReason, actionButtonProps } from '../utils/action.js'
 import { resizeTextarea } from '../utils/dom.js'
 import { runJsonScript } from '../utils/process.js'
 import { sleep, sleepSync } from '../utils/async.js'
@@ -256,6 +257,27 @@ test('首个通过校验的候选由公共工具选出，坏值不遮蔽后面�
   const numeric = (value) => { if (typeof value !== 'number') throw new Error('需要数字') }
   assert.equal(firstValid(items, numeric, 'fallback'), 'fallback')
   assert.deepEqual(items, ['a'])
+})
+
+test('动作工具按顺序取首个阻断原因，并把系统禁用与业务阻断交给同一套按钮属性', () => {
+  assert.equal(firstBlockedReason([[false, '不提示'], [true, '原因一'], [true, '原因二']]), '原因一')
+  assert.equal(firstBlockedReason([[false, '不提示']]), '')
+  assert.equal(firstBlockedReason([]), '')
+  const disabled = actionButtonProps({ disabled: true, reason: '业务原因', onClick: () => { throw new Error('不该触发') } })
+  assert.equal(disabled.disabled, true)
+  assert.equal(disabled['aria-disabled'], 'true')
+  assert.equal(disabled.onClick, undefined)
+  const seen = []
+  const blocked = actionButtonProps({ reason: '还没准备好', onClick: () => seen.push('动作'), onBlocked: (text) => seen.push(text) })
+  assert.equal(blocked.disabled, false)
+  assert.equal(blocked['aria-disabled'], 'true')
+  blocked.onClick()
+  assert.deepEqual(seen, ['还没准备好'])
+  const ready = actionButtonProps({ onClick: () => seen.push('动作') })
+  assert.equal(ready.disabled, false)
+  assert.equal(ready['aria-disabled'], undefined)
+  ready.onClick()
+  assert.deepEqual(seen, ['还没准备好', '动作'])
 })
 
 test('textarea resizing resets height before measuring and supports a missing ref', () => {

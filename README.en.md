@@ -81,6 +81,7 @@ Generic helpers live in focused `utils/` modules and never depend on report busi
 
 - `utils/error.js` extracts messages and subprocess diagnostics; business prefixes and truncation stay with callers.
 - `utils/object.js` copies allowlisted own fields, preserving null and falsy values; field lists remain in business modules.
+- `utils/action.js` derives action availability and button interaction props: it returns the first blocked reason and separates native busy disabling from a clickable business-block explanation; conditions and wording stay with callers.
 - `utils/time.js` parses clocks, validates timezones and business dates, and converts instants in a given zone; the send-time default and the draft lead stay in `src/schedule.js` and the scheduler.
 - `utils/array.js` toggles and deduplicates lists and picks the first candidate passing a check; business defaults stay with callers.
 - `utils/string.js` escapes regex literals, strips line indent, tests for text, takes path short names, truncates text and pads two-digit numbers; no business fields.
